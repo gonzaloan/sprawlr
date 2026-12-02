@@ -214,13 +214,6 @@ export interface Insights {
   lifecycle: Lifecycle[];
 }
 
-/** Generated Markdown page (docs.rs). */
-export interface DocFile {
-  path: string;
-  title: string;
-  content: string;
-}
-
 /** attrs.metrics entries written by telemetry.rs (24 hourly values, oldest first). */
 export interface Metric {
   key: string;

@@ -22,6 +22,8 @@ pub struct Lookup {
     pub nat_allocations: BTreeSet<String>,
     /// KMS key id → its aliases (`alias/orders-data`), sorted.
     pub kms_aliases: HashMap<String, Vec<String>>,
+    /// RDS subnet group name (lowercase, as RDS stores it) → its subnet ids.
+    pub subnet_groups: HashMap<String, Vec<String>>,
 }
 
 impl Lookup {
@@ -45,6 +47,11 @@ impl Lookup {
                     if let Some(az) = s(p, "AvailabilityZone") {
                         e.1.insert(az.into());
                     }
+                }
+            }
+            "AWS::RDS::DBSubnetGroup" => {
+                if let Some(name) = s(p, "DBSubnetGroupName") {
+                    self.subnet_groups.insert(name.to_ascii_lowercase(), strs(p, "SubnetIds"));
                 }
             }
             "AWS::EC2::NatGateway" => {
@@ -163,7 +170,7 @@ pub fn extract(ctx: &ScanContext, type_name: &str, ident: &str, p: &Value, lk: &
         "AWS::ElasticLoadBalancingV2::LoadBalancer" => load_balancer(ctx, p),
         "AWS::ElasticLoadBalancingV2::TargetGroup" => target_group(p),
         "AWS::RDS::DBCluster" => rds_cluster(ctx, ident, p, lk),
-        "AWS::RDS::DBInstance" => rds_instance(ctx, ident, p),
+        "AWS::RDS::DBInstance" => rds_instance(ctx, ident, p, lk),
         "AWS::ApiGatewayV2::Api" => http_api(ctx, p),
         "AWS::ApiGatewayV2::Integration" => http_integration(ctx, p),
         "AWS::ApiGateway::RestApi" => rest_api(ctx, p),
@@ -180,7 +187,7 @@ pub fn extract(ctx: &ScanContext, type_name: &str, ident: &str, p: &Value, lk: &
         "AWS::EC2::Instance" => ec2_instance(ctx, ident, p),
         "AWS::EC2::EIP" => elastic_ip(ctx, ident, p, lk),
         // Folded into other resources or only used through Lookup.
-        "AWS::ECS::Cluster" | "AWS::ECS::TaskDefinition" => Extracted::default(),
+        "AWS::ECS::Cluster" | "AWS::ECS::TaskDefinition" | "AWS::RDS::DBSubnetGroup" => Extracted::default(),
         _ => generic(ctx, type_name, ident, p),
     }
 }
@@ -399,12 +406,18 @@ fn rds_cluster(ctx: &ScanContext, ident: &str, p: &Value, lk: &Lookup) -> Extrac
         "backup_retention_days": p.get("BackupRetentionPeriod"),
         "security_groups": sgs(ctx, strs(p, "VpcSecurityGroupIds")),
         "subnet_group": s(p, "DBSubnetGroupName"),
+        "subnets": subnets_of_group(p, lk),
     });
     let links = kms(ctx, &arn, s(p, "KmsKeyId"), "rds:kms_key_id").into_iter().collect();
     Extracted { node: Some(n), links }
 }
 
-fn rds_instance(ctx: &ScanContext, ident: &str, p: &Value) -> Extracted {
+/// A database runs in the subnets of its subnet group: what places it in a VPC's subnet tier.
+fn subnets_of_group(p: &Value, lk: &Lookup) -> Vec<String> {
+    s(p, "DBSubnetGroupName").and_then(|g| lk.subnet_groups.get(&g.to_ascii_lowercase())).cloned().unwrap_or_default()
+}
+
+fn rds_instance(ctx: &ScanContext, ident: &str, p: &Value, lk: &Lookup) -> Extracted {
     // Aurora members are folded into their cluster.
     if s(p, "DBClusterIdentifier").is_some() {
         return Extracted::default();
@@ -425,6 +438,7 @@ fn rds_instance(ctx: &ScanContext, ident: &str, p: &Value) -> Extracted {
         "backup_retention_days": p.get("BackupRetentionPeriod"),
         "security_groups": sgs(ctx, strs(p, "VPCSecurityGroups")),
         "subnet_group": s(p, "DBSubnetGroupName"),
+        "subnets": subnets_of_group(p, lk),
     });
     let links = kms(ctx, &arn, s(p, "KmsKeyId"), "rds:kms_key_id").into_iter().collect();
     Extracted { node: Some(n), links }
@@ -883,6 +897,32 @@ mod tests {
         assert_eq!(n.attrs["instances"], 2);
         assert!(n.aliases.contains(&"db-2".to_string()), "instance ids resolve to the cluster for metrics");
         assert_eq!(c.links.len(), 1);
+    }
+
+    #[test]
+    fn databases_name_the_subnets_of_their_subnet_group() {
+        let mut lk = Lookup::default();
+        lk.learn("AWS::RDS::DBSubnetGroup", &json!({"DBSubnetGroupName": "Orders-DB", "SubnetIds": ["subnet-a", "subnet-b"]}));
+        assert!(extract(&ctx(), "AWS::RDS::DBSubnetGroup", "orders-db", &json!({"DBSubnetGroupName": "Orders-DB"}), &lk).node.is_none());
+        let cluster = extract(
+            &ctx(),
+            "AWS::RDS::DBCluster",
+            "orders",
+            &json!({"DBClusterIdentifier": "orders", "DBSubnetGroupName": "orders-db"}),
+            &lk,
+        );
+        assert_eq!(cluster.node.unwrap().attrs["subnets"], json!(["subnet-a", "subnet-b"]));
+        let single = extract(
+            &ctx(),
+            "AWS::RDS::DBInstance",
+            "reports",
+            &json!({"DBInstanceIdentifier": "reports", "DBSubnetGroupName": "orders-db"}),
+            &lk,
+        );
+        assert_eq!(single.node.unwrap().attrs["subnets"], json!(["subnet-a", "subnet-b"]));
+        let unknown =
+            extract(&ctx(), "AWS::RDS::DBCluster", "other", &json!({"DBClusterIdentifier": "other", "DBSubnetGroupName": "nope"}), &lk);
+        assert_eq!(unknown.node.unwrap().attrs["subnets"], json!([]));
     }
 
     #[test]

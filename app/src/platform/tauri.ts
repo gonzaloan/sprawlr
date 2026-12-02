@@ -1,6 +1,7 @@
 // Desktop adapter: every call goes to a Rust command (app/src-tauri/src/commands.rs).
-import type { DocFile, ExportSummary, ScanResult, Snapshot, Target } from "../domain";
-import type { Backend, ExportRequest, RefreshState, ScanRequest, Settings, SettingsInput } from "./backend";
+import type { ExportSummary, ScanResult, Snapshot, Target } from "../domain";
+import type { Backend, DesignCode, ExportRequest, RefreshState, ScanRequest, Settings, SettingsInput } from "./backend";
+import { keepDesign, keptDesign } from "./kept";
 
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   const { invoke } = await import("@tauri-apps/api/core");
@@ -13,7 +14,7 @@ async function on<T>(event: string, listener: (payload: T) => void) {
 }
 
 export const tauriBackend: Backend = {
-  can: { scan: true, saveDocsToFolder: true, exportCode: true, tray: true, historyKeys: true },
+  can: { scan: true, saveDocsToFolder: true, exportCode: true, designCode: true, tray: true, historyKeys: true },
   async view() {
     const { getCurrentWindow } = await import("@tauri-apps/api/window");
     return getCurrentWindow().label === "tray" ? "tray" : "main";
@@ -22,7 +23,6 @@ export const tauriBackend: Backend = {
   scan: (r: ScanRequest) => call<ScanResult>("scan", { profile: r.profile, regions: r.regions, telemetry: r.health, logs: r.errorLogs }),
   refreshHealth: (profile, snapshot) => call<ScanResult>("refresh_health", { profile, snapshot }),
   lastSnapshot: () => call<Snapshot | null>("last_snapshot"),
-  renderDocs: (snapshot) => call<DocFile[]>("render_docs", { snapshot }),
   async saveDocs(snapshot) {
     const { open } = await import("@tauri-apps/plugin-dialog");
     const dir = await open({ directory: true, multiple: false, title: "Save documentation to" });
@@ -38,6 +38,16 @@ export const tauriBackend: Backend = {
     return { dir, summary };
   },
   onExportProgress: (listener) => on<string>("export-progress", listener),
+  designCode: (design) => call<DesignCode>("design_code", { design }),
+  async saveDesignCode(design) {
+    const { open } = await import("@tauri-apps/plugin-dialog");
+    const dir = await open({ directory: true, multiple: false, title: "Pick where the service's folder goes (or the folder itself)" });
+    if (typeof dir !== "string") return null;
+    // Written into a folder named after the service inside the one picked.
+    return call<{ dir: string; summary: ExportSummary }>("save_design_code", { design, dir });
+  },
+  keptDesign,
+  keepDesign,
   onProgress: (listener) => on<string>("scan-progress", listener),
 
   refreshStored: () => call<void>("refresh_stored"),

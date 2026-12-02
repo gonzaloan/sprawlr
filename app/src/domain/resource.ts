@@ -348,7 +348,7 @@ const SETTINGS: [key: string, label: string, show?: Show][] = [
   ["env_plaintext_secret_keys", "Secrets in plain text", (v) => (list(v).length ? { value: list(v).join(", "), tone: "bad" } : null)],
   ["cluster", "Cluster"],
   ["launch_type", "Launch type", named({ FARGATE: "Fargate", EC2: "EC2", EXTERNAL: "External" })],
-  ["desired", "Tasks wanted"],
+  ["desired", "Desired tasks"],
   ["cpu", "CPU", (v) => `${Number(v) / 1024} vCPU`],
   ["memory", "Memory", unit("MB")],
   ["task_definition", "Task definition"],

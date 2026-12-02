@@ -1,0 +1,118 @@
+{
+  "name": "orders",
+  "region": "us-east-1",
+  "components": [
+    {
+      "id": "api",
+      "kind": "http_api",
+      "name": "orders-api"
+    },
+    {
+      "id": "create",
+      "kind": "lambda_function",
+      "name": "create-order"
+    },
+    {
+      "id": "price",
+      "kind": "lambda_function",
+      "name": "price-order"
+    },
+    {
+      "id": "table",
+      "kind": "dynamo_table",
+      "name": "orders"
+    },
+    {
+      "id": "receipts",
+      "kind": "s3_bucket",
+      "name": "receipts"
+    },
+    {
+      "id": "topic",
+      "kind": "sns_topic",
+      "name": "order-events"
+    },
+    {
+      "id": "queue",
+      "kind": "sqs_queue",
+      "name": "emails"
+    },
+    {
+      "id": "send",
+      "kind": "lambda_function",
+      "name": "send-email"
+    },
+    {
+      "id": "bus",
+      "kind": "event_bus",
+      "name": "orders-bus"
+    },
+    {
+      "id": "audit",
+      "kind": "lambda_function",
+      "name": "audit"
+    }
+  ],
+  "connections": [
+    {
+      "from": "api",
+      "to": "create",
+      "verb": "routes_to"
+    },
+    {
+      "from": "create",
+      "to": "price",
+      "verb": "invokes"
+    },
+    {
+      "from": "create",
+      "to": "table",
+      "verb": "writes"
+    },
+    {
+      "from": "price",
+      "to": "table",
+      "verb": "reads"
+    },
+    {
+      "from": "create",
+      "to": "receipts",
+      "verb": "writes"
+    },
+    {
+      "from": "create",
+      "to": "topic",
+      "verb": "publishes"
+    },
+    {
+      "from": "topic",
+      "to": "queue",
+      "verb": "delivers_to"
+    },
+    {
+      "from": "topic",
+      "to": "audit",
+      "verb": "delivers_to"
+    },
+    {
+      "from": "queue",
+      "to": "send",
+      "verb": "delivers_to"
+    },
+    {
+      "from": "send",
+      "to": "receipts",
+      "verb": "reads"
+    },
+    {
+      "from": "create",
+      "to": "bus",
+      "verb": "publishes"
+    },
+    {
+      "from": "bus",
+      "to": "audit",
+      "verb": "delivers_to"
+    }
+  ]
+}

@@ -1,10 +1,13 @@
-import { displayName, kindInfo, vpcOf, type Index } from "../../domain";
+import { displayName, kindInfo, monthlyCost, vpcOf, type Index } from "../../domain";
 import type { Lifecycle } from "../../domain";
 
 interface Props {
   ix: Index;
   items: Lifecycle[];
   onShow: (id: string) => void;
+  /** Whether it has a tile on the diagram: an Elastic IP, a security group or a role doesn't. */
+  onDiagram: (id: string) => boolean;
+  onClose: () => void;
 }
 
 const STATE: Record<Lifecycle["state"], { label: string; hint: string }> = {
@@ -14,75 +17,59 @@ const STATE: Record<Lifecycle["state"], { label: string; hint: string }> = {
 };
 
 /** Resources that look unused, with the evidence and what they cost. Nothing is deleted from here. */
-export function Cleanup({ ix, items, onShow }: Props) {
+export function Cleanup({ ix, items, onShow, onDiagram, onClose }: Props) {
   const total = items.reduce((s, l) => s + (l.monthly_cost ?? 0), 0);
   const order: Lifecycle["state"][] = ["zombie", "idle", "orphaned"];
 
-  if (!items.length)
-    return (
-      <div className="empty">
-        <p>Nothing looks unused. Scan with telemetry on so idle resources can be detected.</p>
-      </div>
-    );
-
   return (
-    <div className="cleanup">
-      <p className="cleanup__lead">
-        {items.length} resources look unused{total > 0 ? <>, about <strong>${total.toFixed(2)} a month</strong> at list price</> : null}. Each one shows why. sprawlr never deletes anything: check the evidence, then remove them in your
-        infrastructure code or console.
-      </p>
+    <aside className="panel cleanup" aria-label="Probably not needed">
+      <header className="panel__head">
+        <div>
+          <h2>Probably not needed</h2>
+          <p className="muted">
+            {items.length
+              ? <>{items.length} {items.length === 1 ? "resource looks" : "resources look"} unused{total > 0 ? <>, about <strong>{monthlyCost(total)} a month</strong> at list price</> : null}.</>
+              : "Nothing looks unused. To detect idle resources, scan with alarms, metrics and traces included."}
+          </p>
+        </div>
+        <button className="panel__close" aria-label="Close" onClick={onClose}>
+          ×
+        </button>
+      </header>
       {order.map((state) => {
         const rows = items.filter((l) => l.state === state);
         if (!rows.length) return null;
         return (
           <section key={state}>
-            <h2>
-              {STATE[state].label} <span className="muted">{STATE[state].hint}</span>
-            </h2>
-            <table className="cleanup__table">
-              <colgroup>
-                <col style={{ width: "30%" }} />
-                <col />
-                <col style={{ width: "120px" }} />
-                <col style={{ width: "72px" }} />
-              </colgroup>
-              <thead>
-                <tr>
-                  <th>Resource</th>
-                  <th>Why</th>
-                  <th className="num">Per month</th>
-                  <th aria-label="Actions" />
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((l) => {
-                  const n = ix.byId.get(l.node);
-                  const vpc = n && vpcOf(ix, n);
-                  return (
-                    <tr key={l.node}>
-                      <td>
-                        <span className="cleanup__name">{n ? displayName(n) : l.node}</span>
-                        <span className="muted small">
-                          {n ? kindInfo(n).label : ""}
-                          {vpc ? ` in ${vpc.name}` : ""}
-                          {n?.region ? `, ${n.region}` : ""}
-                        </span>
-                      </td>
-                      <td>{l.reason}</td>
-                      <td className="num">{l.monthly_cost !== null ? `$${l.monthly_cost.toFixed(2)}` : n?.kind.type === "security_group" ? "free" : "usage-based"}</td>
-                      <td>
-                        <button className="btn btn--link" onClick={() => onShow(l.node)}>
-                          Show
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+            <h3>{STATE[state].label}</h3>
+            <p className="muted small">{STATE[state].hint}</p>
+            <ul className="cleanup__list">
+              {rows.map((l) => {
+                const n = ix.byId.get(l.node);
+                const vpc = n && vpcOf(ix, n);
+                const cost = l.monthly_cost !== null ? `${monthlyCost(l.monthly_cost)}/mo` : n?.kind.type === "security_group" ? "Free" : "Usage-based";
+                return (
+                  <li key={l.node}>
+                    <button className="cleanup__item" onClick={() => onShow(l.node)}>
+                      <span className="cleanup__top">
+                        <strong>{n ? displayName(n) : l.node}</strong>
+                        <span className="cleanup__cost">{cost}</span>
+                      </span>
+                      <span className="muted small">
+                        {n ? kindInfo(n).label : ""}
+                        {vpc ? ` in ${vpc.name}` : ""}
+                        {!onDiagram(l.node) && " · not on the diagram"}
+                      </span>
+                      <span className="cleanup__why">{l.reason}</span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
           </section>
         );
       })}
-    </div>
+      {items.length > 0 && <p className="muted small">sprawlr never deletes anything. Check the evidence, then remove them in your infrastructure code or console.</p>}
+    </aside>
   );
 }

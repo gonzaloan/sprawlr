@@ -1,7 +1,7 @@
 //! Command line driver: parses arguments, picks adapters, calls use cases, prints results.
 
 use clap::{Parser, Subcommand};
-use sprawlr_app::{demo::Demo, export_code, ports::Progress, scan_account, ScanOptions, ScanResult};
+use sprawlr_app::{demo::Demo, design_code, export_code, ports::Progress, scan_account, ScanOptions, ScanResult};
 use sprawlr_aws::Aws;
 use sprawlr_domain::{infer::infer, ArchGraph, Layer, Snapshot};
 use sprawlr_iac::Scope;
@@ -44,9 +44,6 @@ enum Cmd {
         /// Output folder
         #[arg(long, default_value = "architecture")]
         out: String,
-        /// Also write all pages as one JSON file (used by the web demo)
-        #[arg(long)]
-        json: Option<String>,
     },
     /// Say what changed between two snapshots of the same account
     Changes {
@@ -77,6 +74,16 @@ enum Cmd {
         #[arg(long)]
         demo: bool,
     },
+    /// Write the Terraform and CloudFormation that create a service drawn in the app (Design a
+    /// service). No AWS call.
+    Design {
+        /// The design: the web demo downloads it, and every folder of code keeps it as design.json
+        #[arg(long = "in", default_value = "design.json")]
+        input: String,
+        /// Output folder
+        #[arg(long, default_value = "design")]
+        out: String,
+    },
     /// Write the built-in demo account as a snapshot (no AWS needed)
     Demo {
         #[arg(long, default_value = "demo-snapshot.json")]
@@ -94,15 +101,12 @@ async fn main() -> anyhow::Result<()> {
             report(&r);
             write(&r.snapshot, &out)
         }
-        Cmd::Docs { snapshot, out, json } => {
+        Cmd::Docs { snapshot, out } => {
             let snap = sprawlr_fs::read_snapshot(Path::new(&snapshot))?;
             let files = sprawlr_docs::render(&snap);
             std::fs::create_dir_all(&out)?;
             let n = sprawlr_fs::write_docs(Path::new(&out), &files)?;
             println!("{n} pages written to {out}/");
-            if let Some(j) = json {
-                std::fs::write(&j, serde_json::to_string(&files)?)?;
-            }
             Ok(())
         }
         Cmd::Changes { before, after, json } => {
@@ -142,6 +146,16 @@ async fn main() -> anyhow::Result<()> {
                 println!("  note: {note}");
             }
             println!("Check it: see {out}/README.md");
+            Ok(())
+        }
+        Cmd::Design { input, out } => {
+            let text = std::fs::read_to_string(&input).map_err(|e| anyhow::anyhow!("{input}: {e}"))?;
+            let design: sprawlr_iac::Design = serde_json::from_str(&text).map_err(|e| anyhow::anyhow!("{input} is not a design: {e}"))?;
+            let date = chrono::Utc::now().format("%Y-%m-%d").to_string();
+            let e = design_code(&design, &date)?;
+            let n = sprawlr_fs::write_export(Path::new(&out), &e.files, &[])?;
+            println!("{} resources for {} written to {out}/ ({n} files)", e.summary.resources, e.summary.title);
+            println!("Deploy it: see {out}/README.md");
             Ok(())
         }
         Cmd::Demo { out } => {

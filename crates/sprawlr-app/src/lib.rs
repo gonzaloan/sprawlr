@@ -18,7 +18,7 @@ pub mod queries;
 pub mod settings;
 pub mod usecases;
 
-pub use export::{export_code, CodeExport};
+pub use export::{design_code, export_code, CodeExport};
 pub use ports::{
     ConfigSource, Discovered, ErrorLogSource, HealthSource, InfraSource, Notifier, Progress, SettingsStore, SignInNeeded, SnapshotStore,
     Warnings,

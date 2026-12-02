@@ -23,6 +23,11 @@ pub enum Val {
     /// A value the person fills in ([`Export::inputs`]).
     Input(usize),
     Ref(Reference),
+    /// A string built from parts, some of them references (`${bucket_arn}/*`).
+    Join(Vec<Val>),
+    /// The account of the resource this ARN reference points at: `AWS::AccountId` in
+    /// CloudFormation, read from the ARN in Terraform (the awscc provider has no caller identity).
+    Account(Reference),
 }
 
 /// Another resource of the export, where its identifier or one of its attributes was written.
@@ -99,15 +104,35 @@ pub struct Planned {
     pub ignore_changes: Vec<String>,
 }
 
+/// A value the code reports once deployed (an API's URL), read from one of its resources.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Output {
+    pub tf_name: String,
+    pub logical_id: String,
+    pub description: String,
+    pub value: Reference,
+}
+
+/// What the code is written from: the account's live configuration (all of it or one app), or a
+/// drawing of resources that don't exist yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Origin {
+    Account { scope: Scope, account: Option<String> },
+    Design { name: String },
+}
+
+/// What a design keeps when its stack is deleted: what holds data.
+const HOLDS_DATA: [&str; 2] = ["AWS::DynamoDB::Table", "AWS::S3::Bucket"];
+
 #[derive(Debug, Clone)]
 pub struct Export {
-    pub scope: Scope,
-    pub account: Option<String>,
+    pub origin: Origin,
     pub date: String,
     pub default_region: String,
     pub resources: Vec<Planned>,
     pub inputs: Vec<Input>,
     pub left_out: Vec<LeftOut>,
+    pub outputs: Vec<Output>,
 }
 
 /// CloudFormation's limits per template.
@@ -115,11 +140,52 @@ const MAX_RESOURCES: usize = 500;
 const MAX_PARAMETERS: usize = 200;
 
 impl Export {
-    /// "checkout", or "the whole account".
+    /// "checkout", "the whole account", or the design's name.
     pub fn title(&self) -> String {
-        match &self.scope {
-            Scope::Account => "the whole account".into(),
-            Scope::App(a) => a.clone(),
+        match &self.origin {
+            Origin::Account { scope: Scope::Account, .. } => "the whole account".into(),
+            Origin::Account { scope: Scope::App(name), .. } | Origin::Design { name } => name.clone(),
+        }
+    }
+
+    /// Resources read from the account are imported, so `terraform plan` checks the code against
+    /// them; a design's don't exist yet.
+    pub fn writes_imports(&self) -> bool {
+        matches!(self.origin, Origin::Account { .. })
+    }
+
+    /// Whether CloudFormation keeps the resource when it leaves the stack: always for an import,
+    /// which must never risk one; for a design, only what holds data, so deploying again finds
+    /// no name taken by what was deleted.
+    pub fn retains(&self, type_name: &str) -> bool {
+        self.writes_imports() || HOLDS_DATA.contains(&type_name)
+    }
+
+    /// " from the configuration of account 111122223333", or " from a design".
+    pub fn written_from(&self) -> String {
+        match &self.origin {
+            Origin::Account { account, .. } => {
+                format!(" from the configuration{}", account.as_deref().map(|a| format!(" of account {a}")).unwrap_or_default())
+            }
+            Origin::Design { .. } => " from a design".into(),
+        }
+    }
+
+    /// What a template says about deleting its stack, if anything is kept.
+    pub fn kept_note(&self) -> Option<&'static str> {
+        match self.origin {
+            Origin::Account { .. } => Some("Every resource is kept if it is removed from the stack."),
+            Origin::Design { .. } if self.resources.iter().any(|r| self.retains(&r.type_name)) => {
+                Some("Tables and buckets are kept if the stack is deleted.")
+            }
+            Origin::Design { .. } => None,
+        }
+    }
+
+    pub fn account(&self) -> Option<&str> {
+        match &self.origin {
+            Origin::Account { account, .. } => account.as_deref(),
+            Origin::Design { .. } => None,
         }
     }
 
@@ -214,13 +280,13 @@ pub fn plan(scope: &Scope, nodes: &[Node], selection: Selection, read: ConfigRea
 
     let default_region = most_common(drafts.iter().filter_map(|d| d.region.clone())).unwrap_or_else(|| "us-east-1".into());
     let mut export = Export {
-        scope: scope.clone(),
-        account: nodes.iter().find_map(|n| n.account.clone()),
+        origin: Origin::Account { scope: scope.clone(), account: nodes.iter().find_map(|n| n.account.clone()) },
         date: date.to_string(),
         default_region,
         resources: Vec::new(),
         inputs: Vec::new(),
         left_out,
+        outputs: Vec::new(),
     };
     let mut names = name_resources(&mut export, &drafts);
     write_properties(&mut export, &drafts, &schemas, &mut names);

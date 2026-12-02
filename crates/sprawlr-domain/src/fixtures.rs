@@ -183,7 +183,7 @@ pub fn demo_graph() -> ArchGraph {
         "checkout-orders-db",
         &prod_vpc,
         &ck,
-        json!({"engine": "aurora-postgresql", "multi_az": true, "encrypted": true, "security_groups": [sg("sg-db")]}),
+        json!({"engine": "aurora-postgresql", "multi_az": true, "encrypted": true, "security_groups": [sg("sg-db")], "subnet_group": "checkout-db", "subnets": ["prod-private-a", "prod-private-b"]}),
         Warning,
     );
     b.node(
@@ -295,8 +295,24 @@ pub fn demo_graph() -> ArchGraph {
     let sindexer = arn("lambda", "function:search-indexer");
     let domain = arn("es", "domain/search-products");
     b.node(&sapi, ApiGateway, "search-public-api", &region, &[], json!({"endpoint_type": "REGIONAL", "authorizer": "none"}), Ok);
-    b.node(&squery, LambdaFunction, "search-query-handler", &prod_vpc, &[], json!({"runtime": "java21", "memory_mb": 1024}), Ok);
-    b.node(&sindexer, LambdaFunction, "search-indexer", &prod_vpc, &[], json!({"runtime": "java21", "memory_mb": 2048}), Ok);
+    b.node(
+        &squery,
+        LambdaFunction,
+        "search-query-handler",
+        &prod_vpc,
+        &[],
+        json!({"runtime": "java21", "memory_mb": 1024, "subnets": ["prod-private-a", "prod-private-b"]}),
+        Ok,
+    );
+    b.node(
+        &sindexer,
+        LambdaFunction,
+        "search-indexer",
+        &prod_vpc,
+        &[],
+        json!({"runtime": "java21", "memory_mb": 2048, "subnets": ["prod-private-a", "prod-private-b"]}),
+        Ok,
+    );
     b.node(
         &domain,
         Other("AWS::OpenSearchService::Domain".into()),

@@ -1,9 +1,9 @@
 // Where things run, drawn the way an AWS architecture diagram does: the internet, edge services,
 // then each region with its VPCs (availability zones by subnet tier) and what runs outside them.
 // Placement only: every fact comes from the snapshot.
-import { inEnv, mappable, vpcOf, type Index } from "./graph";
+import { inEnv, vpcOf, type Index } from "./graph";
 import type { ArchNode, Layer } from "./types";
-import type { View, ViewEdge, ViewNode } from "./views";
+import type { View, ViewNode } from "./views";
 import { displayName, layerOf } from "./vocabulary";
 
 export type TierKind = "public" | "private" | "subnets";
@@ -15,6 +15,8 @@ export type TierKind = "public" | "private" | "subnets";
  */
 export interface ZoneNote {
   label: string;
+  /** How many zones its subnets are in, when that is what the note says. */
+  zones?: number;
 }
 
 /**
@@ -56,15 +58,6 @@ export interface VpcPlan {
   loose: Loose[];
 }
 
-/** A VPC with nothing of the place in it: one line, not a box. */
-export interface QuietVpc {
-  vpc: ArchNode;
-  subnets: number;
-  zones: number;
-  /** What runs in it in any environment, gateways included: 0 means nothing does. */
-  resources: number;
-}
-
 export interface ServiceGroup {
   layer: Layer;
   label: string;
@@ -75,7 +68,6 @@ export interface RegionPlan {
   /** "" when the scan doesn't say. */
   region: string;
   vpcs: VpcPlan[];
-  quiet: QuietVpc[];
   services: ServiceGroup[];
 }
 
@@ -86,7 +78,6 @@ export interface Architecture {
   accountWide: ViewNode[];
   regions: RegionPlan[];
   outside: ViewNode[];
-  edges: ViewEdge[];
 }
 
 const EDGE_KINDS = new Set(["cloud_front", "route53_zone"]);
@@ -156,8 +147,8 @@ export function zonesOf(ix: Index, n: ArchNode): string[] {
 function noteFor(n: ArchNode, zones: number, vpcZones: number): ZoneNote | undefined {
   if (n.attrs?.multi_az === true) return { label: "Multi-AZ" };
   if (n.attrs?.multi_az === false) return { label: "Single-AZ" };
-  if (zones > 1) return { label: `Subnets in ${zones} AZs` };
-  if (zones === 1 && vpcZones > 1 && CAN_SPAN.has(n.kind.type)) return { label: "Subnets in 1 AZ" };
+  if (zones > 1) return { label: `Subnets in ${zones} AZs`, zones };
+  if (zones === 1 && vpcZones > 1 && CAN_SPAN.has(n.kind.type)) return { label: "Subnets in 1 AZ", zones };
   return undefined;
 }
 
@@ -214,24 +205,18 @@ function planVpc(ix: Index, vpc: ArchNode, items: ViewNode[]): VpcPlan {
   };
 }
 
-/** What runs in a VPC in any environment, its gateways included. */
-const runningIn = (ix: Index, vpc: ArchNode) =>
-  ix.snap.nodes.filter((n) => (mappable(n) || GATEWAYS.has(n.kind.type)) && vpcOf(ix, n)?.id === vpc.id).length;
-
 /** A node's region, from the node, its VPC, or its ARN (a reference to another region's resource). */
 function regionOf(n: ArchNode, vpc: ArchNode | undefined): string {
   return n.region ?? vpc?.region ?? (n.id.startsWith("arn:") ? (n.id.split(":")[3] ?? "") : "");
 }
 
 interface Options {
-  /** Show every VPC of the account, those with nothing of the place in it as one line. */
-  quietVpcs?: boolean;
   /** The environment shown: gateways added to a drawn VPC follow it. */
   env?: string | null;
 }
 
 /** The place's resources, drawn where they run. */
-export function architectureOf(ix: Index, view: View, { quietVpcs = false, env = null }: Options = {}): Architecture {
+export function architectureOf(ix: Index, view: View, { env = null }: Options = {}): Architecture {
   const users: ViewNode[] = [];
   const edge: ViewNode[] = [];
   const accountWide: ViewNode[] = [];
@@ -270,12 +255,6 @@ export function architectureOf(ix: Index, view: View, { quietVpcs = false, env =
           drawn.add(n.id);
         }
 
-  if (quietVpcs)
-    for (const vpc of ix.snap.nodes.filter((n) => n.kind.type === "vpc")) {
-      const r = region(vpc.region ?? "");
-      if (!r.vpcs.has(vpc.id)) r.vpcs.set(vpc.id, []);
-    }
-
   const plans: RegionPlan[] = [...regions.entries()]
     .sort(([a], [b]) => (a === "" ? 1 : b === "" ? -1 : a.localeCompare(b)))
     .map(([key, r]) => {
@@ -288,12 +267,6 @@ export function architectureOf(ix: Index, view: View, { quietVpcs = false, env =
       return {
         region: key,
         vpcs: vpcs.filter((v) => v.items.length).map((v) => planVpc(ix, v.vpc, v.items)),
-        quiet: vpcs
-          .filter((v) => !v.items.length)
-          .map((v) => {
-            const subnets = subnetsIn(ix, v.vpc);
-            return { vpc: v.vpc, subnets: subnets.length, zones: new Set(subnets.map(zoneOf).filter(Boolean)).size, resources: runningIn(ix, v.vpc) };
-          }),
         services: GROUPS.map(([layer, label]) => ({
           layer,
           label,
@@ -308,6 +281,5 @@ export function architectureOf(ix: Index, view: View, { quietVpcs = false, env =
     accountWide: accountWide.sort(byName),
     regions: plans,
     outside: outside.sort(byName),
-    edges: view.edges.filter((e) => drawn.has(e.from) && drawn.has(e.to)),
   };
 }

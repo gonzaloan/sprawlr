@@ -1,0 +1,587 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "Orders: written by sprawlr on 2026-11-30 from a design. Tables and buckets are kept if the stack is deleted.",
+  "Outputs": {
+    "OrdersApiUrl": {
+      "Description": "The URL of orders-api",
+      "Value": {
+        "Fn::GetAtt": [
+          "OrdersApi",
+          "ApiEndpoint"
+        ]
+      }
+    }
+  },
+  "Resources": {
+    "Audit": {
+      "Properties": {
+        "Code": {
+          "ZipFile": "exports.handler = async (event) => {\n  console.log(JSON.stringify(event));\n  return { statusCode: 200, body: \"ok\" };\n};\n"
+        },
+        "FunctionName": "audit",
+        "Handler": "index.handler",
+        "Role": {
+          "Fn::GetAtt": [
+            "AuditRole",
+            "Arn"
+          ]
+        },
+        "Runtime": "nodejs22.x",
+        "Timeout": 10
+      },
+      "Type": "AWS::Lambda::Function"
+    },
+    "AuditFromOrderEvents": {
+      "Properties": {
+        "Action": "lambda:InvokeFunction",
+        "FunctionName": {
+          "Ref": "Audit"
+        },
+        "Principal": "sns.amazonaws.com",
+        "SourceArn": {
+          "Fn::GetAtt": [
+            "OrderEvents",
+            "TopicArn"
+          ]
+        }
+      },
+      "Type": "AWS::Lambda::Permission"
+    },
+    "AuditFromOrdersBus": {
+      "Properties": {
+        "Action": "lambda:InvokeFunction",
+        "FunctionName": {
+          "Ref": "Audit"
+        },
+        "Principal": "events.amazonaws.com",
+        "SourceArn": {
+          "Fn::GetAtt": [
+            "OrdersBusToAudit",
+            "Arn"
+          ]
+        }
+      },
+      "Type": "AWS::Lambda::Permission"
+    },
+    "AuditRole": {
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Statement": [
+            {
+              "Action": "sts:AssumeRole",
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com"
+              }
+            }
+          ],
+          "Version": "2012-10-17"
+        },
+        "ManagedPolicyArns": [
+          "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+        ]
+      },
+      "Type": "AWS::IAM::Role"
+    },
+    "CreateOrder": {
+      "Properties": {
+        "Code": {
+          "ZipFile": "exports.handler = async (event) => {\n  console.log(JSON.stringify(event));\n  return { statusCode: 200, body: \"ok\" };\n};\n"
+        },
+        "Environment": {
+          "Variables": {
+            "EVENT_SOURCE": "create-order",
+            "ORDERS_BUS": {
+              "Ref": "OrdersBus"
+            },
+            "ORDERS_TABLE": {
+              "Ref": "Orders"
+            },
+            "ORDER_EVENTS_TOPIC_ARN": {
+              "Fn::GetAtt": [
+                "OrderEvents",
+                "TopicArn"
+              ]
+            },
+            "PRICE_ORDER_FUNCTION": {
+              "Ref": "PriceOrder"
+            },
+            "RECEIPTS_BUCKET": {
+              "Ref": "Receipts"
+            }
+          }
+        },
+        "FunctionName": "create-order",
+        "Handler": "index.handler",
+        "Role": {
+          "Fn::GetAtt": [
+            "CreateOrderRole",
+            "Arn"
+          ]
+        },
+        "Runtime": "nodejs22.x",
+        "Timeout": 10
+      },
+      "Type": "AWS::Lambda::Function"
+    },
+    "CreateOrderFromOrdersApi": {
+      "Properties": {
+        "Action": "lambda:InvokeFunction",
+        "FunctionName": {
+          "Ref": "CreateOrder"
+        },
+        "Principal": "apigateway.amazonaws.com",
+        "SourceArn": {
+          "Fn::Join": [
+            "",
+            [
+              "arn:aws:execute-api:us-east-1:",
+              {
+                "Ref": "AWS::AccountId"
+              },
+              ":",
+              {
+                "Ref": "OrdersApi"
+              },
+              "/*"
+            ]
+          ]
+        }
+      },
+      "Type": "AWS::Lambda::Permission"
+    },
+    "CreateOrderRole": {
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Statement": [
+            {
+              "Action": "sts:AssumeRole",
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com"
+              }
+            }
+          ],
+          "Version": "2012-10-17"
+        },
+        "ManagedPolicyArns": [
+          "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+        ],
+        "Policies": [
+          {
+            "PolicyDocument": {
+              "Statement": [
+                {
+                  "Action": [
+                    "lambda:InvokeFunction"
+                  ],
+                  "Effect": "Allow",
+                  "Resource": {
+                    "Fn::GetAtt": [
+                      "PriceOrder",
+                      "Arn"
+                    ]
+                  }
+                },
+                {
+                  "Action": [
+                    "dynamodb:PutItem",
+                    "dynamodb:UpdateItem",
+                    "dynamodb:DeleteItem",
+                    "dynamodb:BatchWriteItem"
+                  ],
+                  "Effect": "Allow",
+                  "Resource": {
+                    "Fn::GetAtt": [
+                      "Orders",
+                      "Arn"
+                    ]
+                  }
+                },
+                {
+                  "Action": [
+                    "s3:PutObject",
+                    "s3:DeleteObject"
+                  ],
+                  "Effect": "Allow",
+                  "Resource": {
+                    "Fn::Join": [
+                      "",
+                      [
+                        {
+                          "Fn::GetAtt": [
+                            "Receipts",
+                            "Arn"
+                          ]
+                        },
+                        "/*"
+                      ]
+                    ]
+                  }
+                },
+                {
+                  "Action": [
+                    "sns:Publish"
+                  ],
+                  "Effect": "Allow",
+                  "Resource": {
+                    "Fn::GetAtt": [
+                      "OrderEvents",
+                      "TopicArn"
+                    ]
+                  }
+                },
+                {
+                  "Action": [
+                    "events:PutEvents"
+                  ],
+                  "Effect": "Allow",
+                  "Resource": {
+                    "Fn::GetAtt": [
+                      "OrdersBus",
+                      "Arn"
+                    ]
+                  }
+                }
+              ],
+              "Version": "2012-10-17"
+            },
+            "PolicyName": "create-order-access"
+          }
+        ]
+      },
+      "Type": "AWS::IAM::Role"
+    },
+    "Emails": {
+      "Properties": {
+        "QueueName": "emails"
+      },
+      "Type": "AWS::SQS::Queue"
+    },
+    "EmailsPolicy": {
+      "Properties": {
+        "PolicyDocument": {
+          "Statement": [
+            {
+              "Action": "sqs:SendMessage",
+              "Condition": {
+                "ArnEquals": {
+                  "aws:SourceArn": {
+                    "Fn::GetAtt": [
+                      "OrderEvents",
+                      "TopicArn"
+                    ]
+                  }
+                }
+              },
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "sns.amazonaws.com"
+              },
+              "Resource": {
+                "Fn::GetAtt": [
+                  "Emails",
+                  "Arn"
+                ]
+              }
+            }
+          ],
+          "Version": "2012-10-17"
+        },
+        "Queue": {
+          "Fn::GetAtt": [
+            "Emails",
+            "QueueUrl"
+          ]
+        }
+      },
+      "Type": "AWS::SQS::QueueInlinePolicy"
+    },
+    "EmailsToSendEmail": {
+      "Properties": {
+        "BatchSize": 10,
+        "EventSourceArn": {
+          "Fn::GetAtt": [
+            "Emails",
+            "Arn"
+          ]
+        },
+        "FunctionName": {
+          "Ref": "SendEmail"
+        }
+      },
+      "Type": "AWS::Lambda::EventSourceMapping"
+    },
+    "OrderEvents": {
+      "Properties": {
+        "TopicName": "order-events"
+      },
+      "Type": "AWS::SNS::Topic"
+    },
+    "OrderEventsToAudit": {
+      "Properties": {
+        "Endpoint": {
+          "Fn::GetAtt": [
+            "Audit",
+            "Arn"
+          ]
+        },
+        "Protocol": "lambda",
+        "TopicArn": {
+          "Fn::GetAtt": [
+            "OrderEvents",
+            "TopicArn"
+          ]
+        }
+      },
+      "Type": "AWS::SNS::Subscription"
+    },
+    "OrderEventsToEmails": {
+      "Properties": {
+        "Endpoint": {
+          "Fn::GetAtt": [
+            "Emails",
+            "Arn"
+          ]
+        },
+        "Protocol": "sqs",
+        "TopicArn": {
+          "Fn::GetAtt": [
+            "OrderEvents",
+            "TopicArn"
+          ]
+        }
+      },
+      "Type": "AWS::SNS::Subscription"
+    },
+    "Orders": {
+      "DeletionPolicy": "Retain",
+      "Properties": {
+        "AttributeDefinitions": [
+          {
+            "AttributeName": "id",
+            "AttributeType": "S"
+          }
+        ],
+        "BillingMode": "PAY_PER_REQUEST",
+        "KeySchema": [
+          {
+            "AttributeName": "id",
+            "KeyType": "HASH"
+          }
+        ],
+        "TableName": "orders"
+      },
+      "Type": "AWS::DynamoDB::Table",
+      "UpdateReplacePolicy": "Retain"
+    },
+    "OrdersApi": {
+      "Properties": {
+        "Name": "orders-api",
+        "ProtocolType": "HTTP",
+        "Target": {
+          "Fn::GetAtt": [
+            "CreateOrder",
+            "Arn"
+          ]
+        }
+      },
+      "Type": "AWS::ApiGatewayV2::Api"
+    },
+    "OrdersBus": {
+      "Properties": {
+        "Name": "orders-bus"
+      },
+      "Type": "AWS::Events::EventBus"
+    },
+    "OrdersBusToAudit": {
+      "Properties": {
+        "EventBusName": {
+          "Ref": "OrdersBus"
+        },
+        "EventPattern": {
+          "source": [
+            "create-order"
+          ]
+        },
+        "State": "ENABLED",
+        "Targets": [
+          {
+            "Arn": {
+              "Fn::GetAtt": [
+                "Audit",
+                "Arn"
+              ]
+            },
+            "Id": "audit"
+          }
+        ]
+      },
+      "Type": "AWS::Events::Rule"
+    },
+    "PriceOrder": {
+      "Properties": {
+        "Code": {
+          "ZipFile": "exports.handler = async (event) => {\n  console.log(JSON.stringify(event));\n  return { statusCode: 200, body: \"ok\" };\n};\n"
+        },
+        "Environment": {
+          "Variables": {
+            "ORDERS_TABLE": {
+              "Ref": "Orders"
+            }
+          }
+        },
+        "FunctionName": "price-order",
+        "Handler": "index.handler",
+        "Role": {
+          "Fn::GetAtt": [
+            "PriceOrderRole",
+            "Arn"
+          ]
+        },
+        "Runtime": "nodejs22.x",
+        "Timeout": 10
+      },
+      "Type": "AWS::Lambda::Function"
+    },
+    "PriceOrderRole": {
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Statement": [
+            {
+              "Action": "sts:AssumeRole",
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com"
+              }
+            }
+          ],
+          "Version": "2012-10-17"
+        },
+        "ManagedPolicyArns": [
+          "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+        ],
+        "Policies": [
+          {
+            "PolicyDocument": {
+              "Statement": [
+                {
+                  "Action": [
+                    "dynamodb:GetItem",
+                    "dynamodb:Query",
+                    "dynamodb:Scan",
+                    "dynamodb:BatchGetItem"
+                  ],
+                  "Effect": "Allow",
+                  "Resource": {
+                    "Fn::GetAtt": [
+                      "Orders",
+                      "Arn"
+                    ]
+                  }
+                }
+              ],
+              "Version": "2012-10-17"
+            },
+            "PolicyName": "price-order-access"
+          }
+        ]
+      },
+      "Type": "AWS::IAM::Role"
+    },
+    "Receipts": {
+      "DeletionPolicy": "Retain",
+      "Type": "AWS::S3::Bucket",
+      "UpdateReplacePolicy": "Retain"
+    },
+    "SendEmail": {
+      "Properties": {
+        "Code": {
+          "ZipFile": "exports.handler = async (event) => {\n  console.log(JSON.stringify(event));\n  return { statusCode: 200, body: \"ok\" };\n};\n"
+        },
+        "Environment": {
+          "Variables": {
+            "RECEIPTS_BUCKET": {
+              "Ref": "Receipts"
+            }
+          }
+        },
+        "FunctionName": "send-email",
+        "Handler": "index.handler",
+        "Role": {
+          "Fn::GetAtt": [
+            "SendEmailRole",
+            "Arn"
+          ]
+        },
+        "Runtime": "nodejs22.x",
+        "Timeout": 10
+      },
+      "Type": "AWS::Lambda::Function"
+    },
+    "SendEmailRole": {
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Statement": [
+            {
+              "Action": "sts:AssumeRole",
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com"
+              }
+            }
+          ],
+          "Version": "2012-10-17"
+        },
+        "ManagedPolicyArns": [
+          "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+        ],
+        "Policies": [
+          {
+            "PolicyDocument": {
+              "Statement": [
+                {
+                  "Action": [
+                    "sqs:ReceiveMessage",
+                    "sqs:DeleteMessage",
+                    "sqs:GetQueueAttributes"
+                  ],
+                  "Effect": "Allow",
+                  "Resource": {
+                    "Fn::GetAtt": [
+                      "Emails",
+                      "Arn"
+                    ]
+                  }
+                },
+                {
+                  "Action": [
+                    "s3:GetObject"
+                  ],
+                  "Effect": "Allow",
+                  "Resource": {
+                    "Fn::Join": [
+                      "",
+                      [
+                        {
+                          "Fn::GetAtt": [
+                            "Receipts",
+                            "Arn"
+                          ]
+                        },
+                        "/*"
+                      ]
+                    ]
+                  }
+                }
+              ],
+              "Version": "2012-10-17"
+            },
+            "PolicyName": "send-email-access"
+          }
+        ]
+      },
+      "Type": "AWS::IAM::Role"
+    }
+  }
+}

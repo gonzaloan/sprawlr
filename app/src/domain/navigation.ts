@@ -1,7 +1,7 @@
-// What the sidebar lists: apps, and resources shared by several apps or by none.
-import type { ArchNode, Finding } from "./types";
-import { type Index, inEnv, isRuntime, mappable } from "./graph";
-import { envName, layerOf } from "./vocabulary";
+// The apps the rail lists, with how many components, environments, findings and their worst health.
+import type { Finding } from "./types";
+import { type Index, inEnv } from "./graph";
+import { envName } from "./vocabulary";
 
 export interface AppSummary {
   name: string;
@@ -26,22 +26,4 @@ export function apps(ix: Index, env: string | null, fs: Finding[]): AppSummary[]
     m.set(s.name, s);
   }
   return [...m.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
-}
-
-/** Resources connected to several apps, or to none. */
-export function orphans(ix: Index, env: string | null) {
-  const shared: ArchNode[] = [];
-  const unassigned: ArchNode[] = [];
-  for (const n of ix.snap.nodes) {
-    if (n.app || !mappable(n) || layerOf(n) === "external" || !inEnv(n, env)) continue;
-    // Roles are reached through what assumes them; an account has hundreds.
-    if (layerOf(n) === "identity") continue;
-    const touching = new Set<string>();
-    for (const e of [...(ix.out.get(n.id) ?? []), ...(ix.inc.get(n.id) ?? [])]) {
-      const other = ix.byId.get(e.from === n.id ? e.to : e.from);
-      if (other?.app && isRuntime(e)) touching.add(other.app.value);
-    }
-    (touching.size > 1 ? shared : unassigned).push(n);
-  }
-  return { shared, unassigned };
 }

@@ -4,13 +4,29 @@ Notable changes to sprawlr. Versions follow [Semantic Versioning](https://semver
 
 ## Unreleased
 
+- One diagram replaces the Map and Architecture tabs: the account drawn the way AWS architecture diagrams are, top to bottom, opened close enough to read the AWS Cloud. Lines go around the boxes they don't belong to. The internet comes first, then the AWS Cloud, each region, its VPCs with their public and private subnets, and the services outside any VPC. IAM roles, keys and secrets are no longer boxes: the panel of each component names them.
+  - **Flows:** choosing one numbers its steps where each arrow leaves its component, from 1, matching the list beside it. Each line has its own way in and out of a component, so a flow can be followed on the diagram.
+  - **What a flow is going through:** the list names where most errors are and their message, what the caller sees, and how that ties to the component that reaches its limit first ("checkout-api writes checkout-orders-db, the first to reach its limit").
+  - **Apps:** choosing one lights its components and what they talk to, and opens its flows and what needs attention in it.
+  - **What needs attention:** one list of insights and findings for the environment shown, with what each item is about lit on the diagram.
+  - **Clicks:**
+    - a component opens what it does in a sentence, then what needs attention, its last 24 hours and the secrets and keys it uses; its configuration, connections and permissions are folded below;
+    - a line opens how sprawlr knows the connection, in words ("Load balancer target group", "VPC Flow Logs").
+  - **Marks on the diagram:** components new or changed since the last scan say so. A dot marks what to act on now (red) or plan for (amber). Connections only IAM allows stay dotted, and the legend turns them all on.
+  - **Bigger accounts:** more than six components of one kind in one place collapse into one tile that opens on a click.
+- Databases are placed in the subnets of their RDS subnet group, read in the same scan (`rds:Describe*` already allows it). Lambda functions in a VPC are placed in their subnets too.
+- Removed:
+  - the in-app Documentation view: Export writes the documentation, and the web demo links to the demo account's pages;
+  - the Capacity lens and its traffic slider: what saturates first, and at what traffic, is in What needs attention, in each flow and in each component's panel;
+  - the sidebar lists of resources shared by several apps or by none, which are on the diagram and in Find.
 - Export as code: the whole account or one app as a Terraform project (awscc provider) and CloudFormation templates, with the documentation, from each resource's live configuration. Resources refer to each other in the code, and every resource has an import, so `terraform plan` checks the code against the account: it should import everything and change nothing. Values that could be secrets become inputs you fill in, never written. Resources a CloudFormation stack already manages are left out with the stack's name. In the desktop app and with `sprawlr export`; it needs the new `OptionalExport` statement in `iam-policy.json`.
-- An Architecture tab, next to Map and Documentation, draws any place the way an AWS architecture diagram does: the internet and edge services, each region, its VPCs by availability zone and subnet tier, and what runs outside any VPC. Each resource says how its zones are configured ("Multi-AZ", "Subnets in 2 AZs"), and each subnet tier says how it was read. Health and findings show on every resource, and the connections of the one you point at are drawn with their evidence. The resource panel names the availability zones a resource runs in.
+- Design a service: draw a serverless service on the same diagram (API Gateway HTTP, Lambda, SQS, SNS, EventBridge, DynamoDB, S3) and get the Terraform (awscc) and CloudFormation that deploy it, with what the drawing implies already wired: a role per function allowed only what its connections need, environment variables that refer to what it talks to, event source mappings, subscriptions, queue policies, rules and permissions limited to their source. Connections the code can't be written for can't be drawn, and the panel says why; so can't functions that would invoke each other without end, through queues, topics, buses or direct calls. Start from an app of the account to redraw it. The README lists what each function may do, its variables and what was decided for you, and each API's URL is an output. The desktop app shows the code as you draw and saves it in a folder named after the service inside the one you pick; `sprawlr design --in design.json --out folder` writes it too, and the web demo downloads the design for it.
+- A DynamoDB table's key is written as the JSON string the awscc provider expects, so exported tables pass `terraform validate`.
+- Each resource says how its zones are configured ("Multi-AZ", "2 AZs"), and each subnet tier names its zones. The resource panel names the availability zones a resource runs in.
 - Opening a resource answers what it does, who uses it, what it may do and how it is set up. An IAM role shows who can take it on (from its trust policy, read in the same IAM call), what in the scan does, and what it may do by service, with the resources it reaches. Functions and services name the role they run as; tables, buckets and queues list the roles IAM lets in. Settings read as words, with the JSON one click away, and the panel shows what changed on the resource since the last scan. Scan again to see trust policies; older scans say so.
-- Back and Forward buttons (⌘[ and ⌘] in the Mac app) and a trail from the whole account to what is open. In the web demo every place has a URL, so the browser's Back and links work too. A link to something the snapshot on screen doesn't have opens the whole account.
+- Back and Forward buttons (⌘[ and ⌘] in the Mac app). In the web demo every place has a URL, so the browser's Back and links work too; links from before the single diagram still open. Escape closes the panel, then what needs attention, then the flow or app. A link to something the snapshot on screen doesn't have opens the whole account.
 - The environment switch appears only when some app runs in more than one environment, instead of hiding resources in accounts that have none.
-- "Load" is now "Capacity", and maps without load figures don't offer it. The "breaks first" card opens it on the whole account, in every environment.
-- The demo account's map, briefing and tray always show a recent read, instead of aging with the date the demo was generated.
+- The demo account's diagram, attention list and tray always show a recent read, instead of aging with the date the demo was generated.
 - A domain's extension is no longer read as an environment: a site at `example.dev` is not "dev", and neither is everything it calls.
 - Resources named after an app that tags or a CloudFormation stack already name join it (`aws-quiz-guide-progress` joins quiz-guide). Names that start with a verb are grouped by what follows (`get-quotes-*`, not `get`).
 - KMS keys are named by their alias, and AWS managed keys (`aws/s3`) say so and belong to no app. This needs `kms:ListAliases`, now in `iam-policy.json`; without it keys show their description or id, and the scan says what to add.
@@ -18,7 +34,6 @@ Notable changes to sprawlr. Versions follow [Semantic Versioning](https://semver
 - A tour GIF, a "why not the AWS console or the AWS CLI" section, SECURITY.md and the license file.
 - `iam-policy.json` also denies batch and history reads of secrets, parameters, object versions and table items.
 - The install steps say which installer fits your system, and how to open it the first time while the builds are not signed with a developer certificate.
-- The documentation's diagrams use Mermaid 12.3, whose KaTeX no longer carries a prototype pollution advisory. They are drawn as before.
 - Building sprawlr from source needs Rust 1.94.1 and Node 22 or newer, the versions its dependencies already required.
 
 ## 0.1.0 (2026-11-25)

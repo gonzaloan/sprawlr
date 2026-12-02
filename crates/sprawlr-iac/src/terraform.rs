@@ -4,7 +4,7 @@
 
 use crate::cloudformation::describe;
 use crate::model::CodeFile;
-use crate::naming::{terraform_attribute, terraform_top_attribute};
+use crate::naming::{json_in_awscc, terraform_attribute, terraform_top_attribute};
 use crate::plan::{Export, Reference, Val};
 use crate::schema::Shape;
 use std::collections::BTreeSet;
@@ -18,14 +18,35 @@ pub fn files(e: &Export) -> Vec<CodeFile> {
         out.push(CodeFile { path: "terraform/variables.tf".into(), content: variables(e) });
         out.push(CodeFile { path: "terraform/terraform.tfvars.example".into(), content: example(e) });
     }
-    out.push(CodeFile { path: "terraform/imports.tf".into(), content: imports(e) });
+    if e.writes_imports() {
+        out.push(CodeFile { path: "terraform/imports.tf".into(), content: imports(e) });
+    }
     for group in e.groups() {
         let members: Vec<usize> = e.in_terraform().into_iter().filter(|&i| e.resources[i].group == group).collect();
         if !members.is_empty() {
             out.push(CodeFile { path: format!("terraform/{group}.tf"), content: resources(e, &group, &members) });
         }
     }
+    if !e.outputs.is_empty() {
+        out.push(CodeFile { path: "terraform/outputs.tf".into(), content: outputs(e) });
+    }
     out
+}
+
+fn outputs(e: &Export) -> String {
+    let blocks: Vec<String> = e
+        .outputs
+        .iter()
+        .map(|o| {
+            format!(
+                "output {} {{\n  description = {}\n  value       = {}\n}}\n",
+                quote(&o.tf_name),
+                quote(&o.description),
+                reference(e, &o.value)
+            )
+        })
+        .collect();
+    blocks.join("\n")
 }
 
 /// The inputs of resources written as Terraform.
@@ -97,8 +118,7 @@ fn imports(e: &Export) -> String {
 }
 
 fn resources(e: &Export, group: &str, members: &[usize]) -> String {
-    let account = e.account.as_deref().map(|a| format!(" of account {a}")).unwrap_or_default();
-    let mut s = format!("# {group}: written by sprawlr on {} from the configuration{account}.\n", e.date);
+    let mut s = format!("# {group}: written by sprawlr on {}{}.\n", e.date, e.written_from());
     for &i in members {
         let r = &e.resources[i];
         let mut items = Vec::new();
@@ -107,7 +127,8 @@ fn resources(e: &Export, group: &str, members: &[usize]) -> String {
             items.push(Item::Blank);
         }
         for (k, v) in &r.properties {
-            items.push(Item::Attr(terraform_top_attribute(&r.type_name, k), expr(e, v, 1, false)));
+            let value = if json_in_awscc(&r.type_name, k) { format!("jsonencode({})", expr(e, v, 1, true)) } else { expr(e, v, 1, false) };
+            items.push(Item::Attr(terraform_top_attribute(&r.type_name, k), value));
         }
         if !r.ignore_changes.is_empty() {
             let names: Vec<String> = r.ignore_changes.iter().map(|p| terraform_top_attribute(&r.type_name, p)).collect();
@@ -181,6 +202,11 @@ fn expr(e: &Export, v: &Val, depth: usize, in_json: bool) -> String {
         Val::Str(s) => quote(s),
         Val::Input(i) => format!("var.{}", e.inputs[*i].variable),
         Val::Ref(r) => reference(e, r),
+        Val::Account(r) => format!("split(\":\", {})[4]", reference(e, r)),
+        Val::Join(parts) => interpolated(parts.iter().map(|p| match p {
+            Val::Str(s) => (false, s.clone()),
+            other => (true, expr(e, other, depth, in_json)),
+        })),
         Val::List(items) if items.is_empty() => "[]".into(),
         Val::List(items) if items.iter().all(|x| !matches!(x, Val::List(_) | Val::Obj(..))) => {
             format!("[{}]", items.iter().map(|x| expr(e, x, depth, in_json)).collect::<Vec<_>>().join(", "))
@@ -221,6 +247,21 @@ fn reference(e: &Export, r: &Reference) -> String {
     let attr =
         if prop == "Id" && r.literal == target.identifier { "id".to_string() } else { terraform_top_attribute(&target.type_name, prop) };
     format!("{}.{attr}", e.tf_address(r.target))
+}
+
+/// A Terraform string with references interpolated: `"${awscc_s3_bucket.uploads.arn}/*"`.
+fn interpolated(parts: impl Iterator<Item = (bool, String)>) -> String {
+    let mut out = String::from("\"");
+    for (is_expr, text) in parts {
+        if is_expr {
+            let _ = write!(out, "${{{text}}}");
+        } else {
+            let q = quote(&text);
+            out.push_str(&q[1..q.len() - 1]);
+        }
+    }
+    out.push('"');
+    out
 }
 
 /// A Terraform string: escapes, and `${` / `%{` kept literal.
@@ -378,6 +419,38 @@ resource "awscc_sqs_queue" "orders" {
         assert!(files(&e).iter().all(|f| f.path != "terraform/variables.tf"), "only the CloudFormation resource had inputs");
         let tf = file(&e, "terraform/billing.tf");
         assert!(!tf.contains("awscc_lambda_function") && tf.contains("awscc_sqs_queue"), "{tf}");
+    }
+
+    #[test]
+    fn a_table_read_from_the_account_writes_its_key_as_the_json_string_awscc_takes() {
+        let n =
+            crate::plan::tests::node("arn:aws:dynamodb:us-east-1:111122223333:table/orders", NodeKind::DynamoTable, "orders", "billing");
+        let configs = vec![ResourceConfig {
+            node: n.id.clone(),
+            type_name: "AWS::DynamoDB::Table".into(),
+            identifier: "orders".into(),
+            properties: json!({ "TableName": "orders", "BillingMode": "PAY_PER_REQUEST",
+                "KeySchema": [{ "AttributeName": "id", "KeyType": "HASH" }],
+                "AttributeDefinitions": [{ "AttributeName": "id", "AttributeType": "S" }] }),
+        }];
+        let key = json!({ "type": "object", "properties": { "AttributeName": {"type": "string"}, "KeyType": {"type": "string"} } });
+        let mut schemas = crate::plan::tests::schemas();
+        schemas.insert(
+            "AWS::DynamoDB::Table".into(),
+            json!({
+                "typeName": "AWS::DynamoDB::Table",
+                "definitions": { "KeySchema": key },
+                "properties": { "Arn": {"type": "string"}, "TableName": {"type": "string"}, "BillingMode": {"type": "string"},
+                    "KeySchema": {"type": "array", "items": {"$ref": "#/definitions/KeySchema"}},
+                    "AttributeDefinitions": {"type": "array"} },
+                "readOnlyProperties": ["/properties/Arn"],
+                "primaryIdentifier": ["/properties/TableName"]
+            }),
+        );
+        let read = ConfigRead { configs, schemas, not_read: vec![] };
+        let e = plan(&Scope::App("billing".into()), &[n], Selection::default(), read, "2026-11-27");
+        let tf = file(&e, "terraform/billing.tf");
+        assert!(tf.contains("key_schema = jsonencode([\n    {\n      \"AttributeName\" = \"id\""), "{tf}");
     }
 
     #[test]

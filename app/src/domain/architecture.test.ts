@@ -6,11 +6,9 @@ import {
   buildIndex,
   displayName,
   everythingView,
-  fromHash,
   subnetReading,
   subnetTier,
   tierReading,
-  toHash,
   zonesOf,
   type ArchNode,
   type Architecture,
@@ -67,18 +65,6 @@ describe("where things run", () => {
     expect(placed(vpc(architectureOf(byId, appView(byId, "checkout", null)), "prod-vpc"), "checkout-api")).toMatchObject({ tier: "private", from: 0, to: 1 });
   });
 
-  it("keeps only the connections between what it draws, with their evidence", () => {
-    const drawn = new Set([...checkout.users, ...checkout.edge, ...checkout.accountWide, ...checkout.outside].map((v) => v.id));
-    checkout.regions.forEach((r) => {
-      r.services.forEach((g) => g.items.forEach((v) => drawn.add(v.id)));
-      r.vpcs.forEach((v) => [...v.loose.map((l) => l.item), ...v.tiers.flatMap((t) => t.placed.map((p) => p.item))].forEach((i) => drawn.add(i.id)));
-    });
-    expect(checkout.edges.length).toBeGreaterThan(0);
-    expect(checkout.edges.every((e) => drawn.has(e.from) && drawn.has(e.to))).toBe(true);
-    const albToApi = checkout.edges.find((e) => e.from.includes("checkout-alb") && e.to.endsWith("prod-cluster/checkout-api"));
-    expect(albToApi?.strength).toBe("observed");
-  });
-
   it("draws a resource whose subnets skip a zone once per run of zones it covers", () => {
     const c = { ...subnet("prod-public-c", { az: "us-east-1c", auto_public_ip: true }), parent: "arn:aws:ec2:us-east-1:111122223333:vpc/vpc-0a1prod" };
     const nodes = [...ix.snap.nodes.map((n) => (n.name === "checkout-alb" ? { ...n, attrs: { ...n.attrs, subnets: ["prod-public-a", "prod-public-c"] } } : n)), c];
@@ -92,10 +78,9 @@ describe("where things run", () => {
     ]);
   });
 
-  it("keeps in the VPC what has no subnet, with its availability-zone setting", () => {
+  it("places a database in the subnets of its subnet group, with its availability-zone setting", () => {
     const prod = vpc(checkout, "prod-vpc");
-    const db = prod.loose.find((l) => l.item.node?.name === "checkout-orders-db");
-    expect(db?.note).toEqual({ label: "Multi-AZ" });
+    expect(placed(prod, "checkout-orders-db")).toMatchObject({ tier: "private", note: { label: "Multi-AZ" } });
   });
 
   it("groups what runs outside any VPC by what it does", () => {
@@ -114,7 +99,7 @@ describe("where things run", () => {
   });
 
   it("puts NAT gateways in their subnets when their VPC is drawn", () => {
-    const all = architectureOf(ix, everythingView(ix, null), { quietVpcs: true });
+    const all = architectureOf(ix, everythingView(ix, null));
     expect(placed(vpc(all, "dev-vpc"), "nat-legacy-dev")).toMatchObject({ tier: "private", from: 0, to: 0 });
   });
 
@@ -122,37 +107,8 @@ describe("where things run", () => {
     const only = ix.snap.nodes.map((n) => (n.name === "checkout-api" && n.id.includes("prod-cluster") ? { ...n, attrs: { ...n.attrs, subnets: ["prod-private-a"] } } : n));
     const one = buildIndex({ ...snap, nodes: only });
     const prod = vpc(architectureOf(one, everythingView(one, null)), "prod-vpc");
-    expect(placed(prod, "checkout-api")?.note).toEqual({ label: "Subnets in 1 AZ" });
+    expect(placed(prod, "checkout-api")?.note).toEqual({ label: "Subnets in 1 AZ", zones: 1 });
     expect(placed(prod, "reports-worker")?.note).toBeUndefined();
-  });
-});
-
-describe("a VPC with nothing of the place in it", () => {
-  const quiet = {
-    ...snap,
-    nodes: [
-      ...snap.nodes,
-      { ...subnet("default-a", { az: "us-east-1a", auto_public_ip: true }), parent: "arn:aws:ec2:us-east-1:111122223333:vpc/vpc-default" },
-      { ...subnet("default-b", { az: "us-east-1b", auto_public_ip: true }), parent: "arn:aws:ec2:us-east-1:111122223333:vpc/vpc-default" },
-      { ...subnet("x", {}), id: "arn:aws:ec2:us-east-1:111122223333:vpc/vpc-default", kind: { type: "vpc" }, name: "default", parent: "region:111122223333/us-east-1", attrs: { is_default: true } },
-    ],
-  };
-  const qix = buildIndex(quiet);
-
-  it("is one line on the whole account", () => {
-    const d = architectureOf(qix, everythingView(qix, null), { quietVpcs: true }).regions[0].quiet.find((v) => v.vpc.name === "default");
-    expect(d).toMatchObject({ subnets: 2, zones: 2 });
-  });
-
-  it("is left out of an app", () => {
-    expect(architectureOf(qix, appView(qix, "checkout", null), { quietVpcs: false }).regions[0].quiet).toEqual([]);
-  });
-
-  it("says nothing runs in it only when nothing does, in any environment", () => {
-    const prod = architectureOf(qix, everythingView(qix, "prod"), { quietVpcs: true, env: "prod" }).regions[0];
-    expect(prod.quiet.find((v) => v.vpc.name === "default")?.resources).toBe(0);
-    expect(prod.quiet.find((v) => v.vpc.name === "dev-vpc")?.resources).toBeGreaterThan(0);
-    expect(prod.vpcs.flatMap((v) => v.tiers.flatMap((t) => t.placed)).some((p) => p.item.node?.name === "nat-legacy-dev")).toBe(false);
   });
 });
 
@@ -182,13 +138,5 @@ describe("availability zones of a resource", () => {
     const api = ix.byId.get("arn:aws:ecs:us-east-1:111122223333:service/prod-cluster/checkout-api")!;
     expect(zonesOf(ix, api)).toEqual(["us-east-1a", "us-east-1b"]);
     expect(zonesOf(ix, byName("InvoicesTable"))).toEqual([]);
-  });
-});
-
-describe("the architecture tab", () => {
-  it("is part of the link", () => {
-    const w = { place: { kind: "app" as const, name: "checkout" }, selected: null, tab: "architecture" as const };
-    expect(toHash(w)).toBe("#/app/checkout?tab=architecture");
-    expect(fromHash("#/app/checkout?tab=architecture").tab).toBe("architecture");
   });
 });

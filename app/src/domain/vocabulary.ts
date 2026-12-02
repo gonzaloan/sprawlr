@@ -67,6 +67,17 @@ export function kindInfo(n: ArchNode): KindInfo {
 
 export const layerOf = (n: ArchNode): Layer => kindInfo(n).layer;
 
+/** Plurals that adding an "s" gets wrong. */
+const PLURAL: Record<string, string> = {
+  "EventBridge bus": "EventBridge buses",
+  "Step Functions": "Step Functions state machines",
+  ElastiCache: "ElastiCache clusters",
+  Internet: "Internet",
+};
+
+/** "Lambda functions", "EventBridge buses": a kind's label for more than one. */
+export const pluralOf = (label: string): string => PLURAL[label] ?? (label.endsWith("s") ? label : `${label}s`);
+
 export const EDGE_VERB: Record<EdgeKind, string> = {
   invokes: "invokes",
   reads: "reads",
@@ -99,6 +110,38 @@ export const EVIDENCE_LABEL: Record<EvidenceKind, string> = {
   declared: "Configured",
   permitted: "Allowed by IAM",
 };
+
+/** Where a piece of evidence was read, the way a person would look for it in AWS. */
+const SOURCE: Record<string, string> = {
+  "elb:target_group": "Load balancer target group",
+  vpc_flow_logs: "VPC Flow Logs",
+  xray: "X-Ray traces",
+  "apigateway:integration": "API Gateway integration",
+  "apigateway:public_endpoint": "API Gateway public endpoint",
+  "cloudfront:origin": "CloudFront origin",
+  "cloudfront:viewer": "CloudFront viewers",
+  "ec2:instance_profile": "EC2 instance profile",
+  "ec2:security_group_ingress": "Security group ingress rule",
+  "ecs:task_definition.secrets": "ECS task definition secrets",
+  "ecs:task_role": "ECS task role",
+  "events:rule_target": "EventBridge rule target",
+  "lambda:event_source_mapping": "Lambda event source mapping",
+  "lambda:role": "Lambda execution role",
+  "rds:kms_key_id": "RDS encryption key",
+  "s3:bucket_encryption": "S3 bucket encryption",
+  "s3:notification": "S3 event notification",
+  "sns:subscription": "SNS subscription",
+  "sqs:redrive_policy": "SQS redrive policy",
+  "states:definition": "Step Functions definition",
+};
+
+export function evidenceSource(source: string): string {
+  if (SOURCE[source]) return SOURCE[source];
+  if (source.startsWith("env:")) return `Environment variable ${source.slice(4)}`;
+  if (source.startsWith("iam:role/")) return `IAM role ${source.slice(9)}`;
+  if (source.startsWith("cloudwatch:")) return `CloudWatch metric ${source.slice(11)}`;
+  return source;
+}
 
 export const METHOD_LABEL: Record<Method, string> = {
   tag: "from a tag",

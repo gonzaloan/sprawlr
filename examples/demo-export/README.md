@@ -1,6 +1,6 @@
 # Code for the whole account
 
-Written by sprawlr on 2026-11-27 from the live configuration of account 111122223333: 39 resources, as Terraform and as CloudFormation. Use one of them for each resource, not both.
+Written by sprawlr on 2026-11-28 from the live configuration of account 111122223333: 39 resources, as Terraform and as CloudFormation. Use one of them for each resource, not both.
 
 | Folder | What it holds |
 |---|---|

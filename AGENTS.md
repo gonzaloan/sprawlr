@@ -62,9 +62,11 @@ npm run typecheck && npm test && npm run build
 # Demo data (regenerate after any change to domain output)
 cargo run -p sprawlr-cli --no-default-features -- demo --out app/src/demo/demo-snapshot.json
 cargo run -p sprawlr-cli --no-default-features -- docs --snapshot app/src/demo/demo-snapshot.json \
-  --out examples/demo-architecture --json app/src/demo/demo-docs.json
+  --out examples/demo-architecture
 cargo run -p sprawlr-cli --no-default-features -- export --snapshot app/src/demo/demo-snapshot.json \
   --demo --out examples/demo-export
+cargo run -p sprawlr-cli --no-default-features -- design --in examples/demo-design/design.json \
+  --out examples/demo-design
 
 # Desktop app
 cd app && npx tauri dev

@@ -61,6 +61,14 @@ pub fn in_awscc(type_name: &str) -> bool {
     !NOT_IN_AWSCC.contains(&type_name)
 }
 
+/// Top-level properties the awscc provider takes as a JSON string where CloudFormation has a
+/// list (checked against its schema, version 1.111.0).
+const JSON_IN_AWSCC: [(&str, &str); 1] = [("AWS::DynamoDB::Table", "KeySchema")];
+
+pub fn json_in_awscc(type_name: &str, property: &str) -> bool {
+    JSON_IN_AWSCC.contains(&(type_name, property))
+}
+
 /// The awscc attribute for a top-level property, where the provider renames a few to keep
 /// Terraform's own names free (`Id` is the resource identifier there).
 pub fn terraform_top_attribute(type_name: &str, property: &str) -> String {

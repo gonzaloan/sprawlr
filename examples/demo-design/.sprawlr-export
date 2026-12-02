@@ -1,0 +1,7 @@
+# Files sprawlr wrote in its last export here. The next export replaces them and touches nothing else.
+README.md
+cloudformation/orders.json
+design.json
+terraform/orders.tf
+terraform/outputs.tf
+terraform/providers.tf

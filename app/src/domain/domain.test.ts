@@ -6,19 +6,12 @@ import {
   envChoices,
   envName,
   envs,
-  flowView,
+  evidenceSource,
   fmtX,
   hopVerb,
-  insightsOf,
-  mapScope,
   nameList,
-  overview,
-  apps,
-  orphans,
   permissionOnly,
-  projectable,
   shown,
-  whatIf,
   type Snapshot,
 } from ".";
 
@@ -74,45 +67,6 @@ describe("views", () => {
     expect(hopVerb({ kind: "reads", mode: "sync" })).toBe("reads");
   });
 
-  it("draws a flow top to bottom with the internet first", () => {
-    const f = insightsOf(snap).flows.find((x) => x.name === "Web requests to checkout")!;
-    const v = flowView(ix, f);
-    expect(v.direction).toBe("DOWN");
-    expect(v.nodes[0].node?.kind.type).toBe("internet");
-  });
-
-  it("overview has one block per app", () => {
-    const summaries = apps(ix, "prod", snap.findings ?? []);
-    const { shared } = orphans(ix, "prod");
-    const v = overview(ix, "prod", summaries, shared);
-    expect(v.nodes.filter((n) => n.app).map((n) => n.app!.name).sort()).toEqual(["billing", "checkout", "reporting", "search"]);
-  });
-});
-
-describe("what if traffic grows", () => {
-  const ins = insightsOf(snap);
-  const named = (ids: { node: string }[]) => ids.map((c) => displayName(ix.byId.get(c.node)!));
-
-  it("names only what is on the map shown", () => {
-    const flow = ins.flows.find((x) => x.name === "Web requests to checkout")!;
-    const here = whatIf(ins, 1.5, mapScope(ix, flowView(ix, flow), null));
-    expect(named(here.broken)).toEqual(["checkout-orders-db"]);
-    expect(named([here.next!])).toEqual(["checkout-api"]);
-    const account = whatIf(ins, 1.5, mapScope(ix, overview(ix, null, apps(ix, null, snap.findings ?? []), []), null));
-    expect(named(account.broken)).toEqual(["checkout-orders-db", "reports-worker"]);
-  });
-
-  it("an app block stands for its resources in the environment shown", () => {
-    const dev = mapScope(ix, overview(ix, "dev", apps(ix, "dev", snap.findings ?? []), []), "dev");
-    expect(whatIf(ins, 4, dev).broken).toEqual([]);
-  });
-
-  it("says when nothing on the map has load figures", () => {
-    expect(whatIf(ins, 2, new Set(["nothing-here"])).measured).toBe(0);
-    expect(projectable(ins, new Set(["nothing-here"]))).toBe(false);
-    expect(projectable(ins, mapScope(ix, overview(ix, null, apps(ix, null, snap.findings ?? []), []), null))).toBe(true);
-    expect(projectable(ins, mapScope(ix, overview(ix, "dev", apps(ix, "dev", snap.findings ?? []), []), "dev"))).toBe(false);
-  });
 });
 
 describe("nameList", () => {
@@ -121,5 +75,16 @@ describe("nameList", () => {
     expect(nameList(["a"])).toBe("a");
     expect(nameList(["a", "b"])).toBe("a and b");
     expect(nameList(["a", "b", "c"])).toBe("a, b and c");
+  });
+});
+
+describe("where evidence comes from, in words", () => {
+  it("names the AWS source a person would look in", () => {
+    expect(evidenceSource("elb:target_group")).toBe("Load balancer target group");
+    expect(evidenceSource("vpc_flow_logs")).toBe("VPC Flow Logs");
+    expect(evidenceSource("xray")).toBe("X-Ray traces");
+    expect(evidenceSource("env:DB_HOST")).toBe("Environment variable DB_HOST");
+    expect(evidenceSource("iam:role/billing-invoice-role")).toBe("IAM role billing-invoice-role");
+    expect(evidenceSource("something:new")).toBe("something:new");
   });
 });

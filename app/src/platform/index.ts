@@ -8,8 +8,15 @@ import type { Backend } from "./backend";
 import { tauriBackend } from "./tauri";
 import { webBackend } from "./web";
 
-export type { Backend, Every, RefreshState, ScanRequest, Settings, SettingsInput } from "./backend";
+export type { Backend, DesignCode, Every, RefreshState, ScanRequest, Settings, SettingsInput } from "./backend";
 export { download } from "./web";
+
+/** Where the web demo sends people: the demo's pages and an example design's code as the desktop app writes them, and the installers. */
+export const LINKS = {
+  demoDocs: "https://github.com/gonzaloan/sprawlr/tree/main/examples/demo-architecture",
+  demoDesign: "https://github.com/gonzaloan/sprawlr/tree/main/examples/demo-design",
+  releases: "https://github.com/gonzaloan/sprawlr/releases/latest",
+};
 
 /** The fictional demo account every build ships with, read "a couple of minutes ago". */
 export const DEMO = freshen(demo as unknown as Snapshot, new Date());

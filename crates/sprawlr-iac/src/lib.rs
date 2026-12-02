@@ -9,6 +9,7 @@
 //! 3. [`render`] writes the files. The same reads give the same files.
 
 pub mod cloudformation;
+pub mod design;
 pub mod model;
 pub mod naming;
 pub mod plan;
@@ -17,8 +18,9 @@ pub mod schema;
 pub mod select;
 pub mod terraform;
 
+pub use design::Design;
 pub use model::{CodeFile, ConfigRead, LeftOut, NotRead, ResourceConfig, Scope, Wanted};
-pub use plan::{plan, Export};
+pub use plan::{plan, Export, Origin};
 pub use readme::InputLine;
 pub use select::{select, Selection};
 

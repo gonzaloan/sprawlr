@@ -8,7 +8,6 @@ use sprawlr_app::{
     ports::Progress, DesktopSettings, Every, RefreshOptions, ScanOptions, ScanResult, SettingsStore, SignInNeeded, SnapshotStore,
 };
 use sprawlr_aws::Aws;
-use sprawlr_docs::DocFile;
 use sprawlr_domain::status::Target;
 use sprawlr_domain::Snapshot;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -191,16 +190,41 @@ pub fn hide_popover(app: AppHandle) {
     popover::hide(&app);
 }
 
-/// Markdown pages for the documentation tab.
-#[tauri::command]
-pub fn render_docs(snapshot: Snapshot) -> Vec<DocFile> {
-    sprawlr_docs::render(&snapshot)
-}
-
 /// Write README.md + apps/*.md into `dir`. Returns the number of pages written.
 #[tauri::command]
 pub fn save_docs(snapshot: Snapshot, dir: String) -> Result<usize, String> {
     sprawlr_fs::write_docs(std::path::Path::new(&dir), &sprawlr_docs::render(&snapshot)).map_err(|e| format!("{e:#}"))
+}
+
+fn today() -> String {
+    chrono::Utc::now().format("%Y-%m-%d").to_string()
+}
+
+/// The code a drawn design implies, to show before it is written (spec 0008). No AWS call.
+#[tauri::command]
+pub fn design_code(design: sprawlr_iac::Design) -> Result<sprawlr_app::CodeExport, String> {
+    sprawlr_app::design_code(&design, &today()).map_err(|e| format!("{e:#}"))
+}
+
+/// Where a design's code was written, and what it holds.
+#[derive(serde::Serialize)]
+pub struct Saved {
+    dir: String,
+    summary: sprawlr_iac::Summary,
+}
+
+/// The same code, written into a folder named after the service inside `dir`, so picking a repo
+/// or ~/Documents just works. Picking the service's folder itself (one sprawlr wrote, or named
+/// after it) writes there instead of nesting it; saving again writes over what sprawlr wrote.
+#[tauri::command]
+pub fn save_design_code(design: sprawlr_iac::Design, dir: String) -> Result<Saved, String> {
+    let code = sprawlr_app::design_code(&design, &today()).map_err(|e| format!("{e:#}"))?;
+    let picked = std::path::Path::new(&dir);
+    let slug = sprawlr_iac::plan::slug(&design.name);
+    let is_the_service = picked.join(sprawlr_fs::EXPORT_MANIFEST).exists() || picked.file_name().is_some_and(|n| n == slug.as_str());
+    let target = if is_the_service { picked.to_path_buf() } else { picked.join(&slug) };
+    sprawlr_fs::write_export(&target, &code.files, &[]).map_err(|e| format!("{e:#}"))?;
+    Ok(Saved { dir: target.display().to_string(), summary: code.summary })
 }
 
 /// Terraform, CloudFormation and the documentation for the account or one app, written into
@@ -216,7 +240,7 @@ pub async fn export_code(
     dir: String,
 ) -> Result<sprawlr_iac::Summary, String> {
     let scope = app_name.map(sprawlr_iac::Scope::App).unwrap_or(sprawlr_iac::Scope::Account);
-    let date = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    let date = today();
     let emitter = app.clone();
     let progress: Progress = std::sync::Arc::new(move |m: String| {
         let _ = emitter.emit("export-progress", m);
@@ -311,4 +335,62 @@ pub fn save_settings(app: AppHandle, input: SettingsInput) -> Result<SettingsVie
         .map_err(|e| e.to_string())?;
     desk.wake.notify_one();
     Ok(view(&app, &prefs, notice))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn design() -> sprawlr_iac::Design {
+        serde_json::from_str(include_str!("../../../examples/demo-design/design.json")).unwrap()
+    }
+
+    #[test]
+    fn the_code_of_a_design_is_shown_before_it_is_written() {
+        let code = design_code(design()).unwrap();
+        assert!(code.files.iter().any(|f| f.path == "terraform/orders.tf"));
+        assert_eq!(code.summary.title, "orders");
+    }
+
+    #[test]
+    fn a_design_is_saved_in_a_folder_named_after_it_inside_the_one_picked() {
+        let picked = std::env::temp_dir().join(format!("sprawlr-design-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&picked);
+        std::fs::create_dir_all(&picked).unwrap();
+        // A folder with other files in it, like a repo or ~/Documents.
+        std::fs::write(picked.join("notes.txt"), "mine").unwrap();
+        let path = picked.to_string_lossy().to_string();
+        let saved = save_design_code(design(), path.clone()).unwrap();
+        assert_eq!(saved.summary.resources, 22);
+        assert_eq!(std::path::PathBuf::from(&saved.dir), picked.join("orders"));
+        for file in ["README.md", "design.json", "terraform/outputs.tf", "cloudformation/orders.json"] {
+            assert!(picked.join("orders").join(file).exists(), "{file} was not written");
+        }
+        save_design_code(design(), path).expect("saving again writes over what sprawlr wrote");
+        assert_eq!(std::fs::read_to_string(picked.join("notes.txt")).unwrap(), "mine");
+        // Picking the service's own folder writes there, not in orders/orders.
+        let again = save_design_code(design(), picked.join("orders").to_string_lossy().to_string()).unwrap();
+        assert_eq!(std::path::PathBuf::from(&again.dir), picked.join("orders"));
+        assert!(!picked.join("orders").join("orders").exists());
+        let _ = std::fs::remove_dir_all(&picked);
+    }
+
+    #[test]
+    fn a_folder_named_after_the_service_with_files_of_its_own_is_left_alone() {
+        let picked = std::env::temp_dir().join(format!("sprawlr-design-foreign-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&picked);
+        std::fs::create_dir_all(picked.join("orders")).unwrap();
+        std::fs::write(picked.join("orders").join("main.tf"), "mine").unwrap();
+        let err = save_design_code(design(), picked.to_string_lossy().to_string()).err().unwrap();
+        assert!(err.contains("already has files sprawlr did not write"), "{err}");
+        assert_eq!(std::fs::read_to_string(picked.join("orders").join("main.tf")).unwrap(), "mine");
+        let _ = std::fs::remove_dir_all(&picked);
+    }
+
+    #[test]
+    fn a_design_aws_would_refuse_is_not_written() {
+        let mut d = design();
+        d.region = "mars".into();
+        assert!(design_code(d).unwrap_err().contains("mars is not an AWS region"));
+    }
 }

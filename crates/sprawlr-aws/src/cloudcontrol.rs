@@ -19,6 +19,8 @@ pub const TYPES: &[&str] = &[
     "AWS::RDS::DBInstance",
     "AWS::ElasticLoadBalancingV2::LoadBalancer",
     "AWS::RDS::DBCluster",
+    // Read for the subnets of each database's subnet group, not drawn.
+    "AWS::RDS::DBSubnetGroup",
     "AWS::SQS::Queue",
     "AWS::SNS::Topic",
     "AWS::DynamoDB::Table",

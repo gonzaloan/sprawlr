@@ -8,7 +8,7 @@ A local desktop map of your AWS account. It reads your infrastructure (read-only
 
 **[Try the demo in your browser](https://gonzaloan.github.io/sprawlr/)**: a fictional account, nothing to install. The [tray popover](https://gonzaloan.github.io/sprawlr/?view=tray) is there too. Scanning your own account needs the desktop app.
 
-![A tour of the demo account: the briefing, a flow under growing traffic, and the errors behind it](docs/images/tour.gif)
+![A tour of the demo account: the diagram, a flow step by step, and the errors behind it](docs/images/tour.gif)
 
 ## Why not the AWS console or the AWS CLI
 
@@ -16,7 +16,7 @@ The AWS Management Console shows one service at a time, and the AWS CLI returns 
 
 ## What it shows
 
-- **What needs attention**, first thing on screen: where errors start, what saturates first if traffic grows, queues that can lose or duplicate messages, dependencies many flows share. Each item says why and what to do.
+- **What needs attention**, one click from the top bar, with what each item is about lit on the diagram: where errors start, what saturates first if traffic grows, queues that can lose or duplicate messages, dependencies many flows share. Each item says why and what to do.
 
   ![Whole account with what needs attention](docs/images/overview.png)
 - **Flows**: the paths requests and events take, found from entry points (public endpoints, schedules) and told step by step: what answers the caller, then what happens later through queues and events. Each flow shows its runs, errors, wait time and where it breaks first.
@@ -26,35 +26,34 @@ The AWS Management Console shows one service at a time, and the AWS CLI returns 
 
 - **What changed since the last scan**: every scan is compared with the previous one of the same account. It lists resources added and removed, settings that moved (memory, timeouts, images, capacity, encryption, exposure), connections gained and lost, what newly needs attention, health changes and new error messages. The briefing, the tray, the generated docs, the MCP server (`what_changed`) and `sprawlr changes --before a.json --after b.json` all say it the same way. The desktop app keeps the last 30 scans.
 
-- **Navigation**: Back and Forward (⌘[ and ⌘] in the Mac app; the browser's own in the web demo, where every place also has a URL) and a trail from the whole account to the resource open. The environment switch appears only when some app runs in more than one environment.
+- **One diagram you can read like an AWS architecture diagram**: the internet on top, then the AWS Cloud, each region, its VPCs with public and private subnets, and the services outside any VPC. Choose a flow and its steps are numbered on the arrows. Choose an app and its components light up. Click a component or a line and the panel explains it. More than six components of one kind in one place collapse into one tile until you open it. Back and Forward work everywhere (⌘[ and ⌘] in the Mac app), every place has a URL in the web demo, and Escape closes what is open. The environment switch appears only when some app runs in more than one environment. sprawlr uses its own marks: the AWS Architecture Icons' terms cover diagrams and documents and don't say whether the icons can ship inside software.
 
 - **Status from the menu bar**: sprawlr stays in the macOS menu bar or the Windows and Linux system tray. Its icon shows the account's level by shape (act now, plan for it, all clear, no status). A click opens a small card with the top items, the flows with errors and what is probably not needed, each one a click away in the full app. Background health refresh (every 15 min, 1 h or 4 h: up to 96 CloudWatch reads a day, each billed), notifications and launch at login are there too, all off by default.
 
   ![The tray popover on the demo account](docs/images/tray-popover.png)
 
-- **Bottlenecks and what-if**: every resource's busiest hour against its limit (database CPU, service CPU and memory, Lambda concurrency, API throttles). Switch the map to Capacity and drag the slider to see what saturates at 1.5× or 3× and in which order. Maps without load figures don't offer it.
+- **Bottlenecks**: every resource's busiest hour against its limit (database CPU, service CPU and memory, Lambda concurrency, API throttles). What needs attention names what saturates first and at what multiple of today's traffic; each flow says which of its components reaches its limit first, and where its errors start.
 
-  ![A flow under 1.5× traffic](docs/images/flow-whatif.png)
+  ![A flow told as numbered steps on the diagram](docs/images/flow.png)
 - **Resources you can't see inside**: an EC2 worker's code is out of sight, but its IAM role says what it can touch. sprawlr reads every role's policies (wildcards, `NotAction`, denies), turns specific grants into dotted "allowed by IAM" connections and follows them in flows when nothing else is known. An S3 upload that notifies a queue read by an EC2 worker becomes the flow "Files uploaded to reports-uploads". Grants on a whole service (`dynamodb:*` on `*`) are reported, never drawn as lines to everything.
 
   ![An EC2 worker mapped from its IAM role](docs/images/iam-mapped.png)
 
-- **Everything about a resource in one panel**: open anything from the map or search to see what it does, what needs attention, which flows it is part of, what it talks to, and how it is set up, in words. An IAM role says who can take it on (Lambda functions, another account, GitHub Actions…), what in the scan does, and what it may do by service, with the resources it reaches. A function or service names the role it runs as and what that allows; a table, bucket or queue lists the roles IAM lets in.
+- **Everything about a resource in one panel**: open anything from the diagram or Find to see what it does here in a sentence ("Behind checkout-alb. Writes checkout-orders-db."), what needs attention, how it is set up (in words, with the secrets it reads and the keys that encrypt it), what it uses and what uses it, its last 24 hours and its permissions. An IAM role says who can take it on (Lambda functions, another account, GitHub Actions…), what in the scan does, and what it may do by service, with the resources it reaches. A function or service names the role it runs as and what that allows; a table, bucket or queue lists the roles IAM lets in.
 
-- **Architecture**: any place drawn the way an AWS architecture diagram does. What comes from the internet and through which edge services, then each region with its VPCs (a column per availability zone, a row per subnet tier) and what runs outside any VPC, grouped by what it does. It shows which availability zones each resource has subnets in, each resource's health, and the connections of the one you point at. Subnet tiers come from subnet names and public IP settings, and the view says which. sprawlr uses its own marks: the AWS Architecture Icons' terms cover diagrams and documents and don't say whether the icons can ship inside software.
+- **Export as code** (Export in the top bar): the whole account or one app as a Terraform project (awscc provider) and CloudFormation templates, written from each resource's live configuration, with the documentation. References between resources become references in the code, and every resource has an import, so `terraform plan` checks the code against the account before you trust it: it should import everything and change nothing. Values that could be secrets (environment variables, passwords, tokens, user data) are never written; they become inputs you fill in. Resources a CloudFormation stack already manages are left out with that stack's name. See [examples/demo-export](examples/demo-export/README.md).
 
-- **Export as code**: the whole account or one app as a Terraform project (awscc provider) and CloudFormation templates, written from each resource's live configuration, with the documentation. References between resources become references in the code, and every resource has an import, so `terraform plan` checks the code against the account before you trust it: it should import everything and change nothing. Values that could be secrets (environment variables, passwords, tokens, user data) are never written; they become inputs you fill in. Resources a CloudFormation stack already manages are left out with that stack's name. See [examples/demo-export](examples/demo-export/README.md).
+- **Design a service** (Design a service in the left column): draw a serverless service on the same diagram (an HTTP API, Lambda functions, queues, topics, buses, tables, buckets) and get the Terraform (awscc provider) and CloudFormation that deploy it. What a drawing implies is written for you: each function gets its own role allowed only what its connections need, environment variables that point at each table, queue and topic, and the mappings, subscriptions, queue policies, rules and permissions that make each connection work. Only connections the code can be written for can be drawn, and names AWS would refuse are caught before anything is written. Start from an app of your account to redraw it. The desktop app shows the code as you draw; `sprawlr design --in design.json --out orders` writes it from a design the web demo downloads. See [examples/demo-design](examples/demo-design/README.md).
 
 - **Probably not needed**: idle, orphaned and forgotten resources (NAT gateways with no traffic, unattached Elastic IPs, unused security groups, functions with no activity in 14 days, IAM roles unused for months) with the evidence and what they cost a month.
 
 - **Apps**, grouped from tags, CloudFormation stacks, naming and connections. Every assignment says how it was inferred.
-- **How components communicate**, with the evidence behind each line: seen in traffic (X-Ray), configured, or only allowed by IAM. Third parties your code calls (payment APIs, webhooks, custom origins) appear as dark blocks.
-- **Health**: CloudWatch alarms on every node and 24 hours of the metrics that matter per service (requests, errors, latency, backlog, throttles), as sparklines on the map and in the details.
-- **Where things run**: VPCs drawn as territories, environments (prod, dev…) as a filter.
+- **How components communicate**, with the evidence behind each line: seen in traffic (X-Ray), configured, or only allowed by IAM. Click a line to see which. Third parties your code calls (payment APIs, webhooks, custom origins) appear as dark blocks.
+- **Health**: CloudWatch alarms on every node and 24 hours of the metrics that matter per service (requests, errors, latency, backlog, throttles), as sparklines in each component's panel.
 - **What to review**: plain-text secrets, alarms and error spikes, public databases and buckets, unencrypted storage, internet exposure, unused or cross-environment permissions, secrets never rotated or unused.
 - **Differences between environments**: what exists in prod but not in dev, and settings that drift (Multi-AZ, task counts, container image versions).
 - **Blast radius**: select a resource to see everything that breaks if it fails.
-- **Documentation**: one Markdown page per app (diagrams per environment, components, data flows, network, secrets, differences between environments, findings) plus an account index. Mermaid diagrams render on GitHub, GitLab and most wikis. See [examples/demo-architecture](examples/demo-architecture/README.md).
+- **Documentation** (Export, or `sprawlr docs`): one Markdown page per app (diagrams per environment, components, data flows, network, secrets, differences between environments, findings) plus an account index. Mermaid diagrams render on GitHub, GitLab and most wikis. See [examples/demo-architecture](examples/demo-architecture/README.md).
 
 Secret values and data are never read. `iam-policy.json` grants only discovery calls and explicitly denies reading secrets, objects, items and messages. Telemetry uses `GetMetricData`, which CloudWatch bills (a few cents per scan); turn it off with `--no-telemetry` or the checkbox in the app. Error logs are the one exception to "never reads data": they are off unless you pass `--logs` or tick the box, and they need the separate `OptionalErrorLogs` statement in the policy (delete it to forbid them). sprawlr masks the lines into patterns in memory and stores only the patterns. Export as code reads each resource's configuration again, when you ask for it, through Cloud Control (cloud Control adds no charge; Secrets Manager and KMS bill their own reads by the request, a fraction of a cent for an account); it needs the `OptionalExport` statement, keeps the configuration in memory and writes it only to the folder you pick ([ADR 0006](docs/adr/0006-exports-read-configuration-on-demand.md)).
 
@@ -65,7 +64,7 @@ Secret values and data are never read. `iam-policy.json` grants only discovery c
 | EC2 | VPCs, subnets, security groups and who can reach whom |
 | IAM | roles, their trust policies, inline and customer-managed policies, instance profiles, permissions boundaries, last use (`GetAccountAuthorizationDetails`, one paginated call). Trust policy conditions keep their keys, never their values |
 | Lambda | functions, triggers, roles, references in environment variables |
-| Cloud Control | EC2 instances, ECS services and task definitions, load balancers and target groups, RDS/Aurora, API Gateway (HTTP), SQS (with dead-letter queues), SNS, DynamoDB, S3 (with event notifications), KMS, Step Functions (definitions are walked), EventBridge rules, CloudFront origins |
+| Cloud Control | EC2 instances, ECS services and task definitions, load balancers and target groups, RDS/Aurora (with their subnet groups, to place them in their subnets), API Gateway (HTTP), SQS (with dead-letter queues), SNS, DynamoDB, S3 (with event notifications), KMS, Step Functions (definitions are walked), EventBridge rules, CloudFront origins |
 | Native APIs | REST API integrations, SNS subscriptions, secret rotation and last use, KMS key aliases (to name keys and tell AWS managed ones apart), tags |
 | Telemetry | CloudWatch alarms, 24 hours of metrics, 14 days of activity counts, X-Ray service graph |
 | Logs (opt-in, `--logs`) | error lines of Lambda and ECS (`awslogs`) log groups, counted by Logs Insights and kept only as masked patterns |
@@ -164,8 +163,8 @@ Hexagonal: a pure domain, use cases with ports, and adapters at the edges. See [
 | `crates/sprawlr-aws` | AWS adapter: read-only discovery, relationship extractors, telemetry, error logs, configuration for exports |
 | `crates/sprawlr-fs` | File adapter: snapshot store, documentation and export writer |
 | `crates/sprawlr-docs` | Markdown and Mermaid documentation |
-| `crates/sprawlr-iac` | Terraform and CloudFormation from resources' configuration: names, references, inputs for secrets. No I/O |
-| `crates/sprawlr-cli` | `sprawlr scan` / `sprawlr docs` / `sprawlr export` / `sprawlr demo` |
+| `crates/sprawlr-iac` | Terraform and CloudFormation from resources' configuration (names, references, inputs for secrets) or from a drawn design (`design.rs`). No I/O |
+| `crates/sprawlr-cli` | `sprawlr scan` / `sprawlr docs` / `sprawlr export` / `sprawlr design` / `sprawlr demo` |
 | `crates/sprawlr-mcp` | MCP server over the last scan, for agents |
 | `app/` | Tauri 2 + React + React Flow + ELK desktop app (also runs as a web demo) |
 

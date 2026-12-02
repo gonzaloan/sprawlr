@@ -1,6 +1,6 @@
 {
   "AWSTemplateFormatVersion": "2010-09-09",
-  "Description": "The whole account: written by sprawlr on 2026-11-27 from the configuration of account 111122223333. Every resource is kept if it is removed from the stack.",
+  "Description": "The whole account: written by sprawlr on 2026-11-28 from the configuration of account 111122223333. Every resource is kept if it is removed from the stack.",
   "Parameters": {
     "CheckoutEmailSenderCodeS3Bucket": {
       "Description": "CodeS3Bucket of checkout-email-sender: AWS never returns it. Set it to what you deploy.",

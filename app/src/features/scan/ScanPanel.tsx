@@ -6,7 +6,8 @@ interface Props {
   current: Snapshot;
   fromScan: boolean;
   onLoad: (snap: Snapshot, source: string, fromScan: boolean) => void;
-  onDemo: () => void;
+  /** Back to the demo; absent while the demo is on screen. */
+  onDemo?: () => void;
 }
 
 export function ScanPanel({ current, fromScan, onLoad, onDemo }: Props) {
@@ -131,9 +132,11 @@ export function ScanPanel({ current, fromScan, onLoad, onDemo }: Props) {
         <button className="btn btn--link" onClick={() => file.current?.click()}>
           Open snapshot
         </button>
-        <button className="btn btn--link" onClick={onDemo}>
-          Load demo
-        </button>
+        {onDemo && (
+          <button className="btn btn--link" onClick={onDemo}>
+            Back to the demo
+          </button>
+        )}
       </div>
       <input ref={file} type="file" accept="application/json,.json" hidden onChange={(e) => e.target.files?.[0] && open(e.target.files[0])} />
       {msg && (

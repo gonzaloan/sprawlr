@@ -10,7 +10,9 @@ pub fn files(e: &Export) -> Vec<CodeFile> {
     let mut out = Vec::new();
     for (name, members) in e.templates() {
         out.push(CodeFile { path: format!("cloudformation/{name}.json"), content: pretty(&template(e, &name, &members)) });
-        out.push(CodeFile { path: format!("cloudformation/{name}.import.json"), content: pretty(&imports(e, &members)) });
+        if e.writes_imports() {
+            out.push(CodeFile { path: format!("cloudformation/{name}.import.json"), content: pretty(&imports(e, &members)) });
+        }
     }
     out
 }
@@ -35,16 +37,12 @@ fn object(entries: impl IntoIterator<Item = (String, Value)>) -> Value {
 }
 
 fn template(e: &Export, name: &str, members: &[usize]) -> Value {
-    let account = e.account.as_deref().map(|a| format!(" of account {a}")).unwrap_or_default();
+    let kept = e.kept_note().map(|n| format!(" {n}")).unwrap_or_default();
     let mut top = vec![
         ("AWSTemplateFormatVersion".to_string(), json!("2010-09-09")),
         (
             "Description".to_string(),
-            json!(format!(
-                "{}: written by sprawlr on {} from the configuration{account}. Every resource is kept if it is removed from the stack.",
-                capitalised(&e.title()),
-                e.date
-            )),
+            json!(format!("{}: written by sprawlr on {}{}.{kept}", capitalised(&e.title()), e.date, e.written_from())),
         ),
     ];
     let parameters: Vec<(String, Value)> = e
@@ -64,17 +62,30 @@ fn template(e: &Export, name: &str, members: &[usize]) -> Value {
     }
     let resources = members.iter().map(|&i| {
         let r = &e.resources[i];
-        let mut body = vec![
-            ("Type".to_string(), json!(r.type_name)),
-            ("DeletionPolicy".to_string(), json!("Retain")),
-            ("UpdateReplacePolicy".to_string(), json!("Retain")),
-        ];
+        let mut body = vec![("Type".to_string(), json!(r.type_name))];
+        if e.retains(&r.type_name) {
+            body.push(("DeletionPolicy".to_string(), json!("Retain")));
+            body.push(("UpdateReplacePolicy".to_string(), json!("Retain")));
+        }
         if !r.properties.is_empty() {
             body.push(("Properties".to_string(), object(r.properties.iter().map(|(k, v)| (k.clone(), value(e, name, v))))));
         }
         (r.logical_id.clone(), object(body))
     });
     top.push(("Resources".to_string(), object(resources)));
+    let outputs: Vec<(String, Value)> = e
+        .outputs
+        .iter()
+        .filter(|o| members.contains(&o.value.target))
+        .map(|o| {
+            let body =
+                [("Description".to_string(), json!(o.description)), ("Value".to_string(), value(e, name, &Val::Ref(o.value.clone())))];
+            (o.logical_id.clone(), object(body))
+        })
+        .collect();
+    if !outputs.is_empty() {
+        top.push(("Outputs".to_string(), object(outputs)));
+    }
     object(top)
 }
 
@@ -86,6 +97,8 @@ fn value(e: &Export, template: &str, v: &Val) -> Value {
         Val::List(items) => Value::Array(items.iter().map(|x| value(e, template, x)).collect()),
         Val::Obj(_, m) => object(m.iter().map(|(k, x)| (k.clone(), value(e, template, x)))),
         Val::Input(i) => json!({ "Ref": e.inputs[*i].parameter }),
+        Val::Account(_) => json!({ "Ref": "AWS::AccountId" }),
+        Val::Join(parts) => json!({ "Fn::Join": ["", parts.iter().map(|x| value(e, template, x)).collect::<Vec<_>>()] }),
         // A reference across templates would need exports between stacks: the value stays.
         Val::Ref(r) if e.template_of(r.target) != template => json!(r.literal),
         Val::Ref(r) => {

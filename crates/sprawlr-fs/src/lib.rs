@@ -162,7 +162,7 @@ pub fn write_export(root: &Path, code: &[CodeFile], docs: &[DocFile]) -> anyhow:
     let empty = std::fs::read_dir(root)?.next().is_none();
     anyhow::ensure!(
         empty || previous.is_some(),
-        "{} already has files sprawlr did not write. Pick an empty folder, or the folder of an earlier export",
+        "{} already has files sprawlr did not write. Pick an empty folder, or one sprawlr wrote before",
         root.display()
     );
     let docs: Vec<(String, &str)> = docs.iter().map(|d| (format!("docs/{}", d.path), d.content.as_str())).collect();

@@ -1,6 +1,6 @@
 // The port between the UI and whatever runs sprawlr: the desktop app (Rust, through Tauri)
 // or the browser demo. Features depend on this interface, never on Tauri directly.
-import type { DocFile, ExportSummary, ScanResult, Snapshot, Target } from "../domain";
+import type { Design, ExportSummary, ScanResult, Snapshot, Target } from "../domain";
 
 export interface ScanRequest {
   profile: string | null;
@@ -59,6 +59,12 @@ export interface ExportResult {
   summary: ExportSummary;
 }
 
+/** The code a design implies (sprawlr-iac's design.rs). */
+export interface DesignCode {
+  files: { path: string; content: string }[];
+  summary: ExportSummary;
+}
+
 export type SettingsInput = Pick<Settings, "background" | "notifications" | "launch_at_login" | "close_to_tray">;
 
 type Unlisten = () => void;
@@ -70,6 +76,8 @@ export interface Backend {
     saveDocsToFolder: boolean;
     /** Export as code: reads each resource's configuration again and writes a folder. */
     exportCode: boolean;
+    /** Write the code a drawn design implies. */
+    designCode: boolean;
     tray: boolean;
     /** Back and Forward from the keyboard and mouse must be handled by the UI (a browser does it itself). */
     historyKeys: boolean;
@@ -81,14 +89,19 @@ export interface Backend {
   refreshHealth(profile: string | null, snapshot: Snapshot): Promise<ScanResult>;
   /** The snapshot to open on start, if one was kept. */
   lastSnapshot(): Promise<Snapshot | null>;
-  /** Documentation pages for a snapshot; null when this backend cannot render them. */
-  renderDocs(snapshot: Snapshot): Promise<DocFile[] | null>;
   /** Asks for a folder and writes every page there. Resolves to the folder, or null if cancelled. */
   saveDocs(snapshot: Snapshot): Promise<string | null>;
   /** Asks for a folder, reads each resource's configuration and writes the code there.
    *  Resolves to the folder and what was written, or null if cancelled. */
   exportCode(req: ExportRequest): Promise<ExportResult | null>;
   onExportProgress(listener: (message: string) => void): Promise<Unlisten>;
+  /** The code a design implies, to show. Rejects with what to change when it can't be written. */
+  designCode(design: Design): Promise<DesignCode>;
+  /** Asks for a folder and writes the design's code there; null if cancelled. */
+  saveDesignCode(design: Design): Promise<ExportResult | null>;
+  /** The design being drawn, as this device kept it, or null. */
+  keptDesign(): string | null;
+  keepDesign(text: string): void;
   /** Progress messages while a scan runs. Returns a function that stops listening. */
   onProgress(listener: (message: string) => void): Promise<Unlisten>;
 

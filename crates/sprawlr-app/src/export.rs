@@ -1,9 +1,10 @@
-//! Export as code: Terraform and CloudFormation for the account or one app, written from each
-//! resource's configuration as it is at the moment of the export (ADR 0006).
+//! Code as Terraform and CloudFormation: for the account or one app, written from each
+//! resource's configuration as it is at the moment of the export (ADR 0006); or for a drawn
+//! design, written from the drawing (spec 0008).
 
 use crate::ports::{ConfigSource, Progress};
 use sprawlr_domain::Snapshot;
-use sprawlr_iac::{CodeFile, ConfigRead, Scope, Summary};
+use sprawlr_iac::{design, CodeFile, ConfigRead, Design, Scope, Summary};
 
 /// The files of an export (without the documentation, which drivers add under `docs/`), and
 /// what the person should know about them.
@@ -31,6 +32,13 @@ pub async fn export_code<S: ConfigSource>(
     let read = if selection.wanted.is_empty() { ConfigRead::default() } else { source.read_configs(&selection.wanted, progress).await? };
     let export = sprawlr_iac::plan(scope, &snapshot.nodes, selection, read, date);
     Ok(CodeExport { files: sprawlr_iac::render(&export), summary: sprawlr_iac::summary(&export) })
+}
+
+/// The code a drawn design implies. No AWS call: nothing exists yet to read.
+pub fn design_code(d: &Design, date: &str) -> anyhow::Result<CodeExport> {
+    design::check(d).map_err(anyhow::Error::msg)?;
+    let (files, e) = design::code(d, date);
+    Ok(CodeExport { files, summary: sprawlr_iac::summary(&e) })
 }
 
 #[cfg(test)]
@@ -93,6 +101,36 @@ mod tests {
     #[tokio::test]
     async fn the_same_account_gives_the_same_files() {
         assert_eq!(export(Scope::Account).await.files, export(Scope::Account).await.files);
+    }
+
+    fn drawn(connections: &str) -> Design {
+        serde_json::from_str(&format!(
+            r#"{{"name": "orders", "region": "us-east-1",
+                "components": [
+                  {{"id": "a", "kind": "http_api", "name": "orders-api"}},
+                  {{"id": "f", "kind": "lambda_function", "name": "create-order"}},
+                  {{"id": "t", "kind": "dynamo_table", "name": "orders"}}],
+                "connections": [{connections}]}}"#
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_drawn_design_becomes_code_to_create_it() {
+        let e = design_code(
+            &drawn(r#"{"from": "a", "to": "f", "verb": "routes_to"}, {"from": "f", "to": "t", "verb": "writes"}"#),
+            "2026-11-28",
+        )
+        .unwrap();
+        assert!(file(&e, "terraform/orders.tf").contains("resource \"awscc_lambda_function\" \"create_order\""));
+        assert!(e.files.iter().all(|f| !f.path.contains("import")));
+        assert_eq!((e.summary.title.as_str(), e.summary.inputs.len()), ("orders", 0));
+    }
+
+    #[test]
+    fn a_design_aws_would_refuse_is_not_written() {
+        let err = design_code(&drawn(r#"{"from": "t", "to": "f", "verb": "writes"}"#), "2026-11-28").unwrap_err();
+        assert!(err.to_string().contains("Tables and buckets"), "{err}");
     }
 
     #[tokio::test]

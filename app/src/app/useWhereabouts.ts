@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { fromHash, popped, pushed, startAt, toHash, type Steps, type Whereabouts } from "../domain";
 
 /**
- * Where the person is, kept in the browser's history: every place, selection and tab is a step,
+ * Where the person is, kept in the browser's history: every place and selection is a step,
  * so Back, Forward and the URL work in the desktop app and in the web demo alike.
  *
  * `keep` fits whereabouts to the snapshot on screen (Back and links can name another's).

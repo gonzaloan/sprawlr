@@ -3,122 +3,97 @@
     cd app && npx vite build && npx vite preview --port 4173 &
     python3 scripts/screenshots.py [--tour] [http://localhost:4173/]
 
---tour also records docs/images/tour.gif (needs ffmpeg). Each recording differs by a few bytes
-and weighs about 2 MB in the history, so re-record it only when the tour itself looks different.
-Needs Playwright for Python (pip install playwright && playwright install chromium).
+Every screen is a URL of the web demo, taken with headless Chrome (CHROME overrides where it is)
+and reduced motion, so the diagram is framed at once. --tour also writes docs/images/tour.gif
+from the same screens (needs ffmpeg). Nothing to install beyond Chrome.
 """
 
+import json
+import os
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from urllib.parse import quote
 
-from playwright.sync_api import Browser, Page, sync_playwright
-
+ROOT = Path(__file__).resolve().parent.parent
+OUT = ROOT / "docs" / "images"
 ARGS = [a for a in sys.argv[1:] if not a.startswith("--")]
 TOUR = "--tour" in sys.argv[1:]
 BASE = ARGS[0] if ARGS else "http://localhost:4173/"
-OUT = Path(__file__).resolve().parent.parent / "docs" / "images"
+CHROME = os.environ.get("CHROME", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
 
 
-def open_demo(page: Page, query: str = "") -> None:
-    page.goto(BASE + query)
-    page.wait_for_timeout(1500)
+def demo_ids() -> dict:
+    snap = json.loads((ROOT / "app" / "src" / "demo" / "demo-snapshot.json").read_text())
+    flow = {f["name"]: f["id"] for f in snap["insights"]["flows"]}
+    prod = {n["name"]: n["id"] for n in snap["nodes"] if not n.get("env") or n["env"].get("value") == "prod"}
+    invoice = next(n["id"] for n in snap["nodes"] if "InvoiceProcessor" in n["name"])
+    return {
+        "web": quote(flow["Web requests to checkout"], safe=""),
+        "uploads": quote(flow["Files uploaded to reports-uploads"], safe=""),
+        "worker": quote(prod["reports-worker"], safe=""),
+        "invoice": quote(invoice, safe=""),
+    }
 
 
-def side(page: Page, name: str) -> None:
-    page.locator(".side__item", has_text=name).first.click()
-    page.wait_for_timeout(1200)
+def screens(ids: dict) -> list[tuple[str, str]]:
+    return [
+        ("home.png", "#/"),
+        ("overview.png", "#/?show=attention"),
+        ("flow.png", f"#/flow/{ids['web']}"),
+        ("error-logs.png", f"#/?selected={ids['invoice']}"),
+        ("iam-mapped.png", f"#/flow/{ids['uploads']}?selected={ids['worker']}"),
+        ("cleanup.png", "#/cleanup"),
+        ("app.png", "#/app/billing"),
+    ]
 
 
-def node(page: Page, name: str) -> None:
-    page.locator(".react-flow__node", has_text=name).first.click()
-    page.wait_for_timeout(1000)
-
-
-def set_slider(page: Page, value: str) -> None:
-    """Moves the traffic slider the way React sees a user drag it."""
-    page.locator(".whatif input[type=range]").evaluate(
-        "(el, v) => { const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;"
-        " set.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true })); }",
-        value,
+def shoot(path: Path, url: str, profile: str, size: str = "1440,900", scale: int = 1) -> None:
+    subprocess.run(
+        [
+            CHROME,
+            "--headless=new",
+            "--disable-gpu",
+            "--force-prefers-reduced-motion",
+            "--hide-scrollbars",
+            f"--force-device-scale-factor={scale}",
+            f"--user-data-dir={profile}",
+            f"--window-size={size}",
+            "--virtual-time-budget=8000",
+            f"--screenshot={path}",
+            url,
+        ],
+        check=True,
+        capture_output=True,
     )
-
-
-def shoot(page: Page, name: str) -> None:
-    page.screenshot(path=str(OUT / name))
-    print("wrote", OUT / name)
-
-
-def tour(browser: Browser) -> None:
-    """A 15-second walk through the demo: briefing, a flow under load, why it fails."""
-    with tempfile.TemporaryDirectory() as tmp:
-        ctx = browser.new_context(viewport={"width": 1280, "height": 800}, record_video_dir=tmp, record_video_size={"width": 1280, "height": 800})
-        page = ctx.new_page()
-        open_demo(page)
-        page.wait_for_timeout(1800)
-        side(page, "Web requests to checkout")
-        page.wait_for_timeout(1200)
-        page.get_by_role("radio", name="Capacity", exact=True).click()
-        for value in ["1.2", "1.4", "1.6", "1.8", "2"]:
-            set_slider(page, value)
-            page.wait_for_timeout(450)
-        page.wait_for_timeout(1200)
-        page.get_by_role("radio", name="Health", exact=True).click()
-        node(page, "InvoiceProcessor")
-        page.wait_for_timeout(1200)
-        page.locator(".details h3", has_text="Errors in logs").evaluate("(el) => el.scrollIntoView({ block: 'start', behavior: 'smooth' })")
-        page.wait_for_timeout(2500)
-        video = Path(page.video.path())
-        ctx.close()
-        gif = OUT / "tour.gif"
-        palette = Path(tmp) / "palette.png"
-        scale = "fps=8,scale=800:-1:flags=lanczos"
-        ffmpeg = ["ffmpeg", "-y", "-loglevel", "error", "-ss", "1", "-i", str(video)]
-        subprocess.run([*ffmpeg, "-vf", f"{scale},palettegen=max_colors=96:stats_mode=diff", str(palette)], check=True)
-        subprocess.run(
-            [*ffmpeg, "-i", str(palette), "-lavfi", f"{scale}[x];[x][1:v]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle", str(gif)],
-            check=True,
-        )
-        print("wrote", gif)
+    print("wrote", path)
 
 
 def main() -> None:
-    with sync_playwright() as p:
-        browser = p.chromium.launch()
-        page = browser.new_page(viewport={"width": 1440, "height": 900})
-
-        open_demo(page)
-        shoot(page, "overview.png")
-
-        side(page, "Web requests to checkout")
-        page.get_by_role("radio", name="Capacity", exact=True).click()
-        set_slider(page, "1.5")
-        page.wait_for_timeout(800)
-        shoot(page, "flow-whatif.png")
-
-        page.get_by_role("radio", name="Health", exact=True).click()
-        node(page, "InvoiceProcessor")
-        page.locator(".details h3", has_text="Errors in logs").evaluate("(el) => el.scrollIntoView({ block: 'start' })")
-        page.wait_for_timeout(500)
-        shoot(page, "error-logs.png")
-
-        open_demo(page)
-        side(page, "Files uploaded to reports-uploads")
-        node(page, "reports-worker")
-        shoot(page, "iam-mapped.png")
-
-        open_demo(page)
-        side(page, "Probably not needed")
-        shoot(page, "cleanup.png")
-
-        tray = browser.new_page(viewport={"width": 360, "height": 480}, device_scale_factor=2)
-        open_demo(tray, "?view=tray")
-        shoot(tray, "tray-popover.png")
-
+    kept = {"overview.png", "flow.png", "error-logs.png", "iam-mapped.png", "cleanup.png"}
+    with tempfile.TemporaryDirectory() as tmp:
+        frames = []
+        for name, where in screens(demo_ids()):
+            path = (OUT / name) if name in kept else (Path(tmp) / name)
+            shoot(path, BASE + where, str(Path(tmp) / "profile"))
+            frames.append(path)
+        shoot(OUT / "tray-popover.png", BASE + "?view=tray", str(Path(tmp) / "profile"), "360,480", 2)
         if TOUR:
-            tour(browser)
-        browser.close()
+            # Home, what needs attention, a flow, why it fails, an app: two seconds each.
+            order = [frames[i] for i in (0, 1, 2, 3, 6)]
+            for i, f in enumerate(order):
+                (Path(tmp) / f"tour{i:02d}.png").write_bytes(f.read_bytes())
+            gif = OUT / "tour.gif"
+            subprocess.run(
+                [
+                    "ffmpeg", "-y", "-loglevel", "error", "-framerate", "0.5", "-i", str(Path(tmp) / "tour%02d.png"),
+                    "-vf", "fps=8,scale=800:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=128:stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4",
+                    str(gif),
+                ],
+                check=True,
+            )
+            print("wrote", gif)
 
 
 if __name__ == "__main__":

@@ -12,4 +12,8 @@ export * from "./status";
 export * from "./changes";
 export * from "./resource";
 export * from "./architecture";
+export * from "./canvas";
+export * from "./attention";
 export * from "./export";
+export * from "./summary";
+export * from "./design";

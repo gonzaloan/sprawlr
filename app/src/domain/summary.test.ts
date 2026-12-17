@@ -1,0 +1,112 @@
+import { describe, expect, it } from "vitest";
+import demo from "../demo/demo-snapshot.json";
+import { buildIndex, displayName, doesHere, setupOf, type Snapshot } from ".";
+
+const snap = demo as unknown as Snapshot;
+const ix = buildIndex(snap);
+const prod = (name: string) => snap.nodes.find((n) => (n.name === name || displayName(n) === name) && (!n.env || n.env.value === "prod"))!.id;
+
+describe("what a component does here", () => {
+  it("says what it sits behind and what it does, in that order", () => {
+    const s = doesHere(ix, prod("checkout-api"))!;
+    expect(s.startsWith("Behind checkout-alb.")).toBe(true);
+    expect(s).toContain("Writes checkout-orders-db.");
+    // A queue is sent to, as SQS says; a topic or a bus is published to.
+    expect(s).toContain("Sends to checkout-order-events.");
+    expect(s).toContain("Publishes to checkout-notifications and platform-events.");
+  });
+
+  it("says what a key encrypts, which is all a key does", () => {
+    expect(doesHere(ix, prod("data-key"))).toMatch(/^Encrypts checkout-orders-db and invoicepdfs\./);
+  });
+
+  it("says what a security group guards and what it lets in", () => {
+    expect(doesHere(ix, prod("checkout-alb-sg"))).toBe("Guards checkout-alb. Lets in tcp 443 from the internet.");
+  });
+
+  it("says which of a security group's rules let the internet in, never all of them for one", () => {
+    const sg = snap.nodes.find((n) => n.name === "checkout-alb-sg")!;
+    const twoRules = { ...sg, attrs: { ...(sg.attrs as object), ingress: ["tcp 443", "tcp 5432"] } };
+    const nodes = snap.nodes.map((n) => (n.id === sg.id ? twoRules : n));
+    const said = (detail: string | null) => {
+      const edges = snap.edges.map((e) => (e.from === "internet" && e.to === sg.id ? { ...e, evidence: e.evidence.map((v) => ({ ...v, detail })) } : e));
+      return doesHere(buildIndex({ ...snap, nodes, edges } as Snapshot), sg.id);
+    };
+    expect(said("tcp 443")).toBe("Guards checkout-alb. Lets in tcp 443 from the internet, and tcp 5432.");
+    // A scan that didn't say which rule is open says only that one is.
+    expect(said(null)).toBe("Guards checkout-alb. Lets in tcp 443 and tcp 5432, at least one from the internet.");
+  });
+
+  it("says who writes and reads a store, which starts nothing itself", () => {
+    const s = doesHere(ix, prod("checkout-orders-db"))!;
+    expect(s).toContain("Written by checkout-api.");
+  });
+
+  it("reads a consumer as getting messages from its queue, as the queue delivers to it", () => {
+    const s = doesHere(ix, prod("InvoiceProcessor"))!;
+    expect(s).toContain("Gets messages from checkout-order-events.");
+    expect(s).toContain("Calls api.stripe.com.");
+    expect(s).toContain("Writes InvoicesTable.");
+    expect(s).toContain("Invoked by MonthlyClose.");
+  });
+
+  it("leaves out what only IAM allows, unless IAM is all sprawlr knows", () => {
+    expect(doesHere(ix, prod("InvoiceProcessor"))).not.toContain("platform-events");
+    expect(doesHere(ix, prod("reports-worker"))).toContain("Gets messages from reports-jobs.");
+  });
+
+  it("uses the verbs its lines use, so the panel and the diagram say the same", () => {
+    expect(doesHere(ix, prod("checkout-alb"))).toContain("Routes to checkout-api.");
+    const close = doesHere(ix, prod("MonthlyClose"))!;
+    expect(close).toContain("Invokes InvoiceProcessor and PdfRenderer.");
+    expect(close).not.toContain("Delivers");
+  });
+
+  it("says a bus calls an API outside the account, as its line does", () => {
+    const bus = prod("platform-events");
+    const stripe = snap.edges.find((e) => e.to === "ext:api.stripe.com")!;
+    const edges = [...snap.edges, { ...stripe, from: bus }];
+    expect(doesHere(buildIndex({ ...snap, edges } as Snapshot), bus)).toContain("Calls api.stripe.com.");
+  });
+
+  it("reads a queue as getting messages and delivering them", () => {
+    expect(doesHere(ix, prod("checkout-order-events"))).toBe("Gets messages from checkout-api. Delivers to InvoiceProcessor.");
+  });
+
+  it("says nothing for a component nothing is known to talk to", () => {
+    expect(doesHere(ix, "nope")).toBeNull();
+  });
+});
+
+describe("what a component is set up with", () => {
+  it("names the secrets it reads and the keys that encrypt it", () => {
+    const api = setupOf(ix, prod("checkout-api"));
+    expect(api.secrets.map((n) => n.name)).toEqual(["checkout/prod/db-credentials"]);
+    expect(setupOf(ix, prod("checkout-orders-db")).keys.map((n) => n.name)).toEqual(["data-key"]);
+  });
+});
+
+describe("a component known only from IAM", () => {
+  it("says its sentence comes from what its role allows", () => {
+    // The connections weren't seen; the component may well be busy (it runs 1.1k times a day).
+    expect(doesHere(ix, prod("reports-worker"))).toMatch(/These connections are allowed by its role but weren't seen in traffic\.$/);
+  });
+
+  it("is marked as allowed by IAM where a sentence also says what is configured", () => {
+    expect(doesHere(ix, prod("reports-jobs"))).toContain("reports-worker (allowed by IAM)");
+    expect(doesHere(ix, prod("reports-jobs"))).not.toContain("reports-jobs-dlq (allowed");
+  });
+});
+
+describe("a component of another environment in what it does", () => {
+  it("says which environment, as its connections and the list do", () => {
+    const generator = snap.nodes.find((n) => n.name === "report-generator")!.id;
+    const db = prod("checkout-orders-db");
+    const declared = snap.edges.map((e) =>
+      e.from === generator && e.to === db ? { ...e, evidence: [{ kind: "declared", source: "env:REPORTS_DB", detail: null, seen_at: null }] } : e,
+    );
+    const seen = buildIndex({ ...snap, edges: declared } as Snapshot);
+    expect(doesHere(seen, generator)).toContain("checkout-orders-db (prod)");
+    expect(doesHere(seen, db)).toContain("report-generator (dev)");
+  });
+});

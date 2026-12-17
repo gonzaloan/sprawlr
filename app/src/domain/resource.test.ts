@@ -196,6 +196,13 @@ describe("how a resource is set up", () => {
     expect(settingsOf(byName("ci-deploy-2023"))).toEqual(expect.arrayContaining([{ label: "Last used", value: "410 days ago", tone: "bad" }]));
   });
 
+  it("names a component's security groups as their panels and Find do, when it knows them", () => {
+    const db = snap.nodes.find((n) => n.name === "checkout-orders-db" && n.env?.value === "prod")!;
+    const named = (id: string) => snap.nodes.find((n) => n.id === id)?.name;
+    expect(settingsOf(db, named)).toEqual(expect.arrayContaining([{ label: "Security groups", value: "orders-db-sg" }]));
+    expect(settingsOf(db)).toEqual(expect.arrayContaining([{ label: "Security groups", value: "sg-db" }]));
+  });
+
   it("keeps out what other sections show, and words unknown settings plainly after the known ones", () => {
     const s = settingsOf({ ...byName("InvoiceProcessor"), attrs: { metrics: [], placeholder: true, access: [], restore_window_count: 5, encrypted: true } });
     expect(s).toEqual([

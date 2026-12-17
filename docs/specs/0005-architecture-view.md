@@ -1,6 +1,6 @@
 # See the account the way an AWS architecture diagram draws it
 
-Status: Built · Owner: gonzaloan · Date: 2026-11-27
+Status: Superseded by [0007](0007-one-canvas.md) · Owner: gonzaloan · Date: 2026-11-27
 
 ## Problem
 

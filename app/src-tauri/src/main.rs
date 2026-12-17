@@ -68,9 +68,10 @@ fn main() {
             commands::last_snapshot,
             commands::open_main,
             commands::hide_popover,
-            commands::render_docs,
             commands::save_docs,
             commands::export_code,
+            commands::design_code,
+            commands::save_design_code,
             commands::get_settings,
             commands::save_settings,
         ])

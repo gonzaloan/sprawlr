@@ -81,7 +81,45 @@ export function envChoices(ix: Index): string[] {
   return envs(ix).filter((e) => used.has(e));
 }
 
+/** The environment the diagram opens on: prod, or the first there is. Every one at once is only for what Find or a link can't show otherwise. */
+export const firstEnv = (choices: string[]): string | null => (choices.includes("prod") ? "prod" : (choices[0] ?? null));
+
+/** A flow's name as the rail lists it: without its environment's suffix when that environment is shown. */
+export const flowLabel = (f: { name: string; env: string | null }, shown: string | null): string =>
+  shown && f.env === shown ? f.name.replace(` (${f.env})`, "") : f.name;
+
+/** The environment of `other` when it is another than `id`'s: a connection across environments says so. */
+export function otherEnv(ix: Index, id: string, other: string): string | undefined {
+  const [a, b] = [ix.byId.get(id)?.env, ix.byId.get(other)?.env];
+  return a && b && envName(a.value) !== envName(b.value) ? envName(b.value) : undefined;
+}
+
 export const inEnv = (n: ArchNode, env: string | null) => env === null || (n.env ? envName(n.env.value) === env : true);
+
+/**
+ * Something no environment would draw: none of its own, not outside AWS, and nothing with an
+ * environment talks to it or is talked to by it. Each environment draws it, so it never disappears.
+ */
+export function inNoEnv(ix: Index, n: ArchNode): boolean {
+  if (n.env || layerOf(n) === "external" || n.kind.type === "internet") return false;
+  const hasEnv = (id: string) => !!ix.byId.get(id)?.env;
+  const runtime = (e: ArchEdge) => e.kind !== "network_reachable";
+  return !(ix.out.get(n.id) ?? []).some((e) => runtime(e) && hasEnv(e.to)) && !(ix.inc.get(n.id) ?? []).some((e) => runtime(e) && hasEnv(e.from));
+}
+
+/**
+ * In an environment, what belongs to none (the internet, a third party) counts only through what
+ * uses it there, and what nothing with an environment uses counts in each.
+ */
+export function inEnvOf(ix: Index, n: ArchNode, env: string | null): boolean {
+  if (env === null || n.env) return inEnv(n, env);
+  if (inNoEnv(ix, n)) return true;
+  const ofEnv = (id: string) => {
+    const o = ix.byId.get(id);
+    return !!o?.env && envName(o.env.value) === env;
+  };
+  return (ix.out.get(n.id) ?? []).some((e) => ofEnv(e.to)) || (ix.inc.get(n.id) ?? []).some((e) => ofEnv(e.from));
+}
 
 /** Resources the map shows: everything except account/region scaffolding and raw network plumbing. */
 export const mappable = (n: ArchNode) => !["scope", "network"].includes(layerOf(n));
@@ -101,13 +139,40 @@ export function blastRadius(ix: Index, id: string): Set<string> {
   return out;
 }
 
-/** Resources whose name, kind, app or identifier matches every word typed. */
-export function search(ix: Index, q: string, limit = 8): ArchNode[] {
+/** The resources a security group guards: those that list it among their security groups. */
+export function guardedBy(ix: Index, sg: string): ArchNode[] {
+  return ix.snap.nodes.filter((n) => {
+    const groups = (n.attrs as { security_groups?: unknown } | null)?.security_groups;
+    return Array.isArray(groups) && groups.includes(sg);
+  });
+}
+
+/** The network pieces the diagram draws inside a VPC: what traffic goes out or in through. */
+export const GATEWAYS = new Set(["nat_gateway", "internet_gateway", "vpc_endpoint"]);
+
+/**
+ * Whether a component not on one environment's diagram is on another's: it runs there and is of a
+ * kind the diagram draws. Showing every environment then brings it in; for anything else it wouldn't.
+ */
+export function drawnInAnother(n: ArchNode, env: string | null): boolean {
+  const drawable = (mappable(n) && layerOf(n) !== "identity") || GATEWAYS.has(n.kind.type);
+  return env !== null && drawable && !!n.env && envName(n.env.value) !== env;
+}
+
+/** Resources whose name, kind, app or identifier matches every word typed, drawn or not. */
+export function search(ix: Index, q: string, limit = 8, env: string | null = null): ArchNode[] {
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return [];
   const hay = (n: ArchNode) => `${displayName(n)} ${n.name} ${kindInfo(n).label} ${n.app?.value ?? ""} ${n.id}`.toLowerCase();
+  // What the environment shown has comes first, then what the diagram draws before how it is set up
+  // (a security group, a role, a key) unless named exactly, then names that start with what was typed.
+  const elsewhere = (n: ArchNode) => Number(!inEnv(n, env));
+  const exact = (n: ArchNode) => Number(displayName(n).toLowerCase() !== q.trim().toLowerCase());
+  const setup = (n: ArchNode) => Number(n.kind.type === "security_group" || layerOf(n) === "identity");
+  const later = (n: ArchNode) => Number(!displayName(n).toLowerCase().startsWith(words[0]));
   return ix.snap.nodes
-    .filter((n) => mappable(n) && words.every((w) => hay(n).includes(w)))
-    .sort((a, b) => Number(!displayName(a).toLowerCase().startsWith(words[0])) - Number(!displayName(b).toLowerCase().startsWith(words[0])) || displayName(a).localeCompare(displayName(b)))
+    // Everything with a panel: the account and its regions are scaffolding, the rest can be opened.
+    .filter((n) => layerOf(n) !== "scope" && words.every((w) => hay(n).includes(w)))
+    .sort((a, b) => elsewhere(a) - elsewhere(b) || exact(a) - exact(b) || setup(a) - setup(b) || later(a) - later(b) || displayName(a).localeCompare(displayName(b)))
     .slice(0, limit);
 }

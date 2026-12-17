@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { displayName, kindInfo, search, type Index } from "../../domain";
+import { displayName, envName, kindInfo, search, type Index } from "../../domain";
 
 /** "Find a resource" box. Press / anywhere to focus it. */
-export function Find({ ix, onPick }: { ix: Index; onPick: (id: string) => void }) {
+export function Find({ ix, env, drawn, onPick }: { ix: Index; env: string | null; drawn: (id: string) => boolean; onPick: (id: string) => void }) {
   const [q, setQ] = useState("");
   const [active, setActive] = useState(0);
   const input = useRef<HTMLInputElement>(null);
-  const results = search(ix, q);
+  const results = search(ix, q, 8, env);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -20,18 +20,21 @@ export function Find({ ix, onPick }: { ix: Index; onPick: (id: string) => void }
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  // The panel it opens takes the focus, and gives it back here when it closes.
   const pick = (id: string) => {
     onPick(id);
     setQ("");
-    input.current?.blur();
   };
 
   return (
     <div className="find">
+      {/* The shortcut, where there is a keyboard to press it. */}
+      {!q && <kbd className="find__key" aria-hidden="true">/</kbd>}
       <input
         ref={input}
         value={q}
-        placeholder="Find a resource  ( / )"
+        placeholder="Find a resource"
+        aria-keyshortcuts="/"
         aria-label="Find a resource"
         spellCheck={false}
         onChange={(e) => {
@@ -57,6 +60,9 @@ export function Find({ ix, onPick }: { ix: Index; onPick: (id: string) => void }
                 <span className="muted">
                   {kindInfo(n).label}
                   {n.app ? ` in ${n.app.value}` : ""}
+                  {n.env ? ` · ${envName(n.env.value)}` : ""}
+                  {/* Another environment's says which; only what isn't drawn anywhere it could be says so. */}
+                  {!drawn(n.id) && !(n.env && env && envName(n.env.value) !== env) ? " · not on the diagram" : ""}
                 </span>
               </button>
             </li>

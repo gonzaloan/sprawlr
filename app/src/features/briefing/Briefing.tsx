@@ -1,77 +1,126 @@
-import { displayName, fmtCount, fmtX, monthlyCost, type Index } from "../../domain";
-import type { Changes, Insights, Priority } from "../../domain";
+import { Fragment, useLayoutEffect, useRef, type FocusEvent } from "react";
+import { monthlyCost, overTitle, sinceLabel, timeAgo, type Attention, type AttentionItem, type Changes, type Index, type Priority } from "../../domain";
 import { ChangesCard } from "../changes/ChangesCard";
+import { leaveList, listLeftAt } from "./listPlace";
 
 interface Props {
   ix: Index;
-  ins: Insights;
+  attention: Attention;
+  /** "prod", "checkout in prod", "the whole account"… */
+  scope: string;
+  /** Set when the list is an app's: what is unused belongs to no app, so it is counted here instead. */
+  cleanupIn?: string;
   /** What changed since the previous scan, when known. */
   changes?: Changes | null;
   onNode: (id: string) => void;
-  onFlow: (id: string) => void;
+  /** A flow, with the component to select in it, if any. */
+  onFlow: (id: string, node?: string) => void;
   onCleanup: () => void;
-  onWhatIf: () => void;
+  onClose: () => void;
+  /** The components an item is about, while the pointer is on it. */
+  onHover: (nodes: string[] | null) => void;
 }
 
-const PRIORITY: Record<Priority, string> = { high: "Act now", medium: "Plan for it", low: "Good to know" };
+const HEADING: Record<Priority, string> = { high: "Act now", medium: "Plan for it", low: "Good to know" };
 
-/** What deserves attention in this account, most important first. */
-export function Briefing({ ix, ins, changes, onNode, onFlow, onCleanup, onWhatIf }: Props) {
-  const name = (id: string) => {
-    const n = ix.byId.get(id);
-    return n ? displayName(n) : id;
+/** What deserves attention here, most urgent first; each item opens what it is about. */
+export function Briefing({ ix, attention, scope, cleanupIn, changes, onNode, onFlow, onCleanup, onClose, onHover }: Props) {
+  const list = useRef<HTMLElement>(null);
+  const back = listLeftAt(ix, scope);
+  const leave = (key: string) => leaveList(ix, scope, { top: list.current?.scrollTop ?? 0, key });
+  // Only on arriving: open, the list keeps its own place, and switching environment leaves the focus where it is.
+  useLayoutEffect(() => {
+    if (!back || !list.current) return;
+    list.current.scrollTop = back.top;
+    list.current.querySelector<HTMLElement>(`[data-key="${CSS.escape(back.key)}"]`)?.focus({ preventScroll: true });
+  }, []);
+  const open = (x: AttentionItem) => {
+    leave(x.key);
+    return "flow" in x.open ? onFlow(x.open.flow, x.open.node) : onNode(x.open.node);
   };
-  const first = ins.capacity.find((c) => c.headroom !== null && c.headroom < 10);
-  const waste = ins.lifecycle.reduce((s, l) => s + (l.monthly_cost ?? 0), 0);
-  const runs = ins.flows.reduce((s, f) => s + (f.runs_24h ?? 0), 0);
+  const group = (p: Priority) => attention.items.filter((x) => x.priority === p);
+  // A click focuses too; only a keyboard's focus lights what an item is about, as the pointer does.
+  const focused = (x: AttentionItem) => (e: FocusEvent<HTMLElement>) => e.currentTarget.matches(":focus-visible") && onHover(x.nodes);
+  const item = (x: AttentionItem) => (
+    <li key={x.key}>
+      <button
+        className={`insight insight--${x.priority}`}
+        data-key={x.key}
+        onClick={() => open(x)}
+        onMouseEnter={() => onHover(x.nodes)}
+        onMouseLeave={() => onHover(null)}
+        onFocus={focused(x)}
+        onBlur={() => onHover(null)}
+      >
+        {overTitle(x) && <span className="insight__about">{overTitle(x)}</span>}
+        <strong>{x.title}</strong>
+        <span className="insight__detail">{x.detail}</span>
+        {x.action && <span className="insight__action">{x.action}</span>}
+      </button>
+    </li>
+  );
+
+  const cleanup = attention.cleanup.count > 0 && (
+    <button
+      className="brief-card"
+      data-key="cleanup"
+      onClick={() => {
+        leave("cleanup");
+        onCleanup();
+      }}
+    >
+      <span className="brief-card__eyebrow">Probably not needed{cleanupIn ? ` in ${cleanupIn}` : ""}</span>
+      <strong>
+        {attention.cleanup.count} {attention.cleanup.count === 1 ? "resource" : "resources"}
+        {attention.cleanup.monthly > 0 ? `, about ${monthlyCost(attention.cleanup.monthly)} a month` : ""}
+      </strong>
+      <span className="muted">Idle, orphaned or left behind: money to save. Review the evidence before removing anything.</span>
+    </button>
+  );
 
   return (
-    <aside className="details briefing" aria-label="What needs attention">
-      <header>
-        <h2>What needs attention</h2>
-        <p className="muted">
-          {ins.flows.length} flows handle about {fmtCount(runs)} requests and runs a day.
-        </p>
+    <aside className="panel briefing" aria-label="What needs attention" ref={list}>
+      <header className="panel__head">
+        <div>
+          <h2>What needs attention</h2>
+          <p className="muted">In {scope}.</p>
+        </div>
+        <button className="panel__close" aria-label="Close" onClick={onClose}>
+          ×
+        </button>
       </header>
 
-      {changes && <ChangesCard changes={changes} ix={ix} onNode={onNode} />}
+      {attention.items.length === 0 && <p className="muted">Nothing stands out here. To see load and errors, scan with alarms, metrics and traces included.</p>}
 
-      {first && (
-        <button className="brief-card brief-card--capacity" onClick={onWhatIf}>
-          <span className="brief-card__eyebrow">Breaks first if traffic grows</span>
-          <strong>
-            {name(first.node)} at {fmtX(first.headroom!)} today's traffic
-          </strong>
-          <span className="muted">{first.basis}. Open it to see what runs out next as traffic grows.</span>
-        </button>
+      {(["high", "medium"] as const).map((p) => (
+        <Fragment key={p}>
+          {group(p).length > 0 && (
+            <section>
+              <h3>{HEADING[p]}</h3>
+              <ul className="insights">{group(p).map(item)}</ul>
+            </section>
+          )}
+          {/* What to act on and plan for comes first; then the money to save. */}
+          {p === "medium" && cleanup}
+        </Fragment>
+      ))}
+
+      {group("low").length > 0 && (
+        <details className="briefing__more" open={group("low").some((x) => x.key === back?.key) || undefined}>
+          <summary>
+            {HEADING.low} ({group("low").length})
+          </summary>
+          <ul className="insights">{group("low").map(item)}</ul>
+        </details>
       )}
 
-      <section>
-        {ins.insights.map((x, i) => (
-          <button
-            key={i}
-            className={`insight insight--${x.priority}`}
-            onClick={() => (x.flow ? onFlow(x.flow) : x.nodes[0] && onNode(x.nodes[0]))}
-          >
-            <span className="insight__head">
-              <span className={`prio prio--${x.priority}`}>{PRIORITY[x.priority]}</span>
-            </span>
-            <strong>{x.title}</strong>
-            <span className="insight__detail">{x.detail}</span>
-            {x.action && <span className="insight__action">{x.action}</span>}
-          </button>
-        ))}
-        {ins.insights.length === 0 && <p className="muted">Nothing stands out. Scan with telemetry on to see load and errors.</p>}
-      </section>
-
-      {ins.lifecycle.length > 0 && (
-        <button className="brief-card" onClick={onCleanup}>
-          <span className="brief-card__eyebrow">Probably not needed</span>
-          <strong>
-            {ins.lifecycle.length} resources{waste > 0 ? `, about ${monthlyCost(waste)} a month` : ""}
-          </strong>
-          <span className="muted">Idle, orphaned or left behind. Review the evidence before removing anything.</span>
-        </button>
+      {changes && (
+        <details className="briefing__more">
+          <summary>
+            Since {sinceLabel(changes)} <span className="muted small">({timeAgo(changes.since, new Date())})</span>
+          </summary>
+          <ChangesCard changes={changes} ix={ix} onNode={onNode} />
+        </details>
       )}
     </aside>
   );

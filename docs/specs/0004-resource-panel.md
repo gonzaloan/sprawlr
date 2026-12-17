@@ -42,7 +42,7 @@ The panel keeps its place on the right. Sections appear only when they have some
 2. **Needs attention:** findings and "probably not needed", as today.
 3. **Facts:** app, environment, where it runs, what it runs. "Show what breaks if this fails".
 4. **Part of:** the flows through it.
-5. **Used by / Depends on:** connections with their evidence, as today. For a role, "Who can take it on" lists the trust policy in words ("Lambda functions", "account 444455556666", "GitHub Actions, when its conditions hold"), and "Taken on by" the resources of this scan that do. A role nothing in the scan takes on says so, and how long ago it was last used.
+5. **Connections:** "Into it" and "From it", each as its line says it, in the direction it is drawn, with its evidence; what only IAM allows, and the diagram leaves out, apart as "Allowed by IAM, not seen in use", not counted. For a role, "Who can take it on" lists the trust policy in words ("Lambda functions", "account 444455556666", "GitHub Actions, when its conditions hold"), and "Taken on by" the resources of this scan that do. A role nothing in the scan takes on says so, and how long ago it was last used.
 6. **Permissions:**
    - role, under "What it may do": one row per service ("DynamoDB: read and write, on orders and invoices", "every SQS queue", "when its conditions hold"), then denies, then the AWS managed policies no row counts, with a plain description when known;
    - compute, under "Permissions": "Runs as checkout-api-task-role", with the same rows;

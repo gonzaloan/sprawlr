@@ -5,7 +5,14 @@ import react from "@vitejs/plugin-react";
 export default defineConfig({
   plugins: [react()],
   clearScreen: false,
-  server: { port: 5173, strictPort: true },
+  // The example design is read from examples/demo-design, outside the app.
+  server: { port: 5173, strictPort: true, fs: { allow: [".", "../examples/demo-design"] } },
   envPrefix: ["VITE_", "TAURI_"],
-  build: { target: "es2022", chunkSizeWarningLimit: 2000 },
+  build: {
+    target: "es2022",
+    chunkSizeWarningLimit: 2000,
+    // ELK in a chunk of its own: it changes less often than the app, and Vite's import scan never
+    // reads it (minified, ELK can name a variable `of`, which that scan takes for a keyword).
+    rollupOptions: { output: { manualChunks: { elk: ["elkjs/lib/elk.bundled.js"] } } },
+  },
 });

@@ -316,7 +316,9 @@ export interface Setting {
   tone?: "bad";
 }
 
-type Show = (v: unknown, attrs: Record<string, unknown>) => Omit<Setting, "label"> | string | null;
+/** The name of a resource of the scan, by id, where it is known. */
+type NameOf = (id: string) => string | undefined;
+type Show = (v: unknown, attrs: Record<string, unknown>, nameOf: NameOf) => Omit<Setting, "label"> | string | null;
 
 const onOff: Show = (v) => (v ? "On" : "Off");
 const yesNo: Show = (v) => (v ? "Yes" : "No");
@@ -348,7 +350,7 @@ const SETTINGS: [key: string, label: string, show?: Show][] = [
   ["env_plaintext_secret_keys", "Secrets in plain text", (v) => (list(v).length ? { value: list(v).join(", "), tone: "bad" } : null)],
   ["cluster", "Cluster"],
   ["launch_type", "Launch type", named({ FARGATE: "Fargate", EC2: "EC2", EXTERNAL: "External" })],
-  ["desired", "Tasks wanted"],
+  ["desired", "Desired tasks"],
   ["cpu", "CPU", (v) => `${Number(v) / 1024} vCPU`],
   ["memory", "Memory", unit("MB")],
   ["task_definition", "Task definition"],
@@ -399,7 +401,7 @@ const SETTINGS: [key: string, label: string, show?: Show][] = [
   ["instance_id", "Instance id"],
   ["instances", "Instances"],
   ["subnets", "Subnets"],
-  ["security_groups", "Security groups", (v) => list(v).map(lastPart).join(", ")],
+  ["security_groups", "Security groups", (v, _, nameOf) => list(v).map((id) => nameOf(id) ?? lastPart(id)).join(", ")],
   ["log_groups", "Log groups"],
   ["created_days", "Created", (v) => daysAgo(Number(v))],
   ["last_used_days", "Last used", (_, a) => lastUse(a)],
@@ -420,15 +422,15 @@ function plain(v: unknown): string | null {
   return String(v);
 }
 
-/** A resource's settings as labelled values: known ones in a reading order, the rest as written. */
-export function settingsOf(n: ArchNode): Setting[] {
+/** A resource's settings as labelled values: known ones in a reading order, the rest as written; what it refers to by name where known. */
+export function settingsOf(n: ArchNode, nameOf: NameOf = () => undefined): Setting[] {
   const a = (n.attrs ?? {}) as Record<string, unknown>;
   const known = new Set(SETTINGS.map(([k]) => k));
   const out: Setting[] = [];
   for (const [key, label, show] of SETTINGS) {
     if (!(key in a)) continue;
     const v = a[key];
-    const shown = show ? (v === null && key !== "last_used_days" ? null : show(v, a)) : plain(v);
+    const shown = show ? (v === null && key !== "last_used_days" ? null : show(v, a, nameOf)) : plain(v);
     if (shown === null || shown === "") continue;
     out.push(typeof shown === "string" ? { label, value: shown } : { label, ...shown });
   }

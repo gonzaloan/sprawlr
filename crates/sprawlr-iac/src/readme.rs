@@ -37,7 +37,7 @@ fn cell(s: &str) -> String {
 pub fn file(e: &Export) -> CodeFile {
     let n = e.resources.len();
     let mut s = format!("# Code for {}\n\n", e.title());
-    let account = e.account.as_deref().map(|a| format!(" of account {a}")).unwrap_or_default();
+    let account = e.account().map(|a| format!(" of account {a}")).unwrap_or_default();
     let _ = writeln!(
         s,
         "Written by sprawlr on {} from the live configuration{account}: {n} {}, as Terraform and as CloudFormation. Use one of them for each resource, not both.\n",

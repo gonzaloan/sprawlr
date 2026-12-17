@@ -39,7 +39,7 @@ Hexagonal; see `docs/architecture.md` for the diagram.
   - `sprawlr_app::demo` for the demo account.
   
   `sprawlr-docs` renders Markdown.
-- Drivers (`sprawlr-cli`, `app/src-tauri`) parse input, pick adapters, call a use case and present the result. They contain no rules.
+- Drivers (`sprawlr-cli`, `app/src-tauri`, `sprawlr-wasm` for the web demo's design generator) parse input, pick adapters, call a use case and present the result. They contain no rules.
 - Frontend:
   - `app/src/domain` is pure view logic.
   - `app/src/platform` is the only place that knows Tauri.
@@ -57,14 +57,17 @@ cargo fmt --all
 
 # Frontend
 cd app && npm ci
+npm run wasm   # the design generator for the web demo (needs: rustup target add wasm32-unknown-unknown)
 npm run typecheck && npm test && npm run build
 
 # Demo data (regenerate after any change to domain output)
 cargo run -p sprawlr-cli --no-default-features -- demo --out app/src/demo/demo-snapshot.json
 cargo run -p sprawlr-cli --no-default-features -- docs --snapshot app/src/demo/demo-snapshot.json \
-  --out examples/demo-architecture --json app/src/demo/demo-docs.json
+  --out examples/demo-architecture
 cargo run -p sprawlr-cli --no-default-features -- export --snapshot app/src/demo/demo-snapshot.json \
   --demo --out examples/demo-export
+cargo run -p sprawlr-cli --no-default-features -- design --in examples/demo-design/design.json \
+  --out examples/demo-design
 
 # Desktop app
 cd app && npx tauri dev

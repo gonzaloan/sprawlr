@@ -1,0 +1,1366 @@
+[
+  {
+    "why": "a design the generator can write",
+    "design": {
+      "name": "orders",
+      "region": "us-east-1",
+      "components": [
+        {
+          "id": "c1",
+          "kind": "http_api",
+          "name": "orders-api"
+        },
+        {
+          "id": "c2",
+          "kind": "lambda_function",
+          "name": "create-order"
+        },
+        {
+          "id": "c3",
+          "kind": "dynamo_table",
+          "name": "orders"
+        },
+        {
+          "id": "c4",
+          "kind": "event_bus",
+          "name": "orders-bus"
+        },
+        {
+          "id": "c5",
+          "kind": "lambda_function",
+          "name": "audit"
+        }
+      ],
+      "connections": [
+        {
+          "from": "c1",
+          "to": "c2",
+          "verb": "routes_to"
+        },
+        {
+          "from": "c2",
+          "to": "c3",
+          "verb": "writes"
+        },
+        {
+          "from": "c2",
+          "to": "c4",
+          "verb": "publishes"
+        },
+        {
+          "from": "c4",
+          "to": "c5",
+          "verb": "delivers_to"
+        }
+      ]
+    },
+    "error": null
+  },
+  {
+    "why": "a GovCloud region",
+    "design": {
+      "name": "orders",
+      "region": "us-gov-west-1",
+      "components": [
+        {
+          "id": "c1",
+          "kind": "http_api",
+          "name": "orders-api"
+        },
+        {
+          "id": "c2",
+          "kind": "lambda_function",
+          "name": "create-order"
+        },
+        {
+          "id": "c3",
+          "kind": "dynamo_table",
+          "name": "orders"
+        },
+        {
+          "id": "c4",
+          "kind": "event_bus",
+          "name": "orders-bus"
+        },
+        {
+          "id": "c5",
+          "kind": "lambda_function",
+          "name": "audit"
+        }
+      ],
+      "connections": [
+        {
+          "from": "c1",
+          "to": "c2",
+          "verb": "routes_to"
+        },
+        {
+          "from": "c2",
+          "to": "c3",
+          "verb": "writes"
+        },
+        {
+          "from": "c2",
+          "to": "c4",
+          "verb": "publishes"
+        },
+        {
+          "from": "c4",
+          "to": "c5",
+          "verb": "delivers_to"
+        }
+      ]
+    },
+    "error": null
+  },
+  {
+    "why": "a name with a space",
+    "design": {
+      "name": "orders",
+      "region": "us-east-1",
+      "components": [
+        {
+          "id": "c1",
+          "kind": "http_api",
+          "name": "orders-api"
+        },
+        {
+          "id": "c2",
+          "kind": "lambda_function",
+          "name": "create order"
+        },
+        {
+          "id": "c3",
+          "kind": "dynamo_table",
+          "name": "orders"
+        },
+        {
+          "id": "c4",
+          "kind": "event_bus",
+          "name": "orders-bus"
+        },
+        {
+          "id": "c5",
+          "kind": "lambda_function",
+          "name": "audit"
+        }
+      ],
+      "connections": [
+        {
+          "from": "c1",
+          "to": "c2",
+          "verb": "routes_to"
+        },
+        {
+          "from": "c2",
+          "to": "c3",
+          "verb": "writes"
+        },
+        {
+          "from": "c2",
+          "to": "c4",
+          "verb": "publishes"
+        },
+        {
+          "from": "c4",
+          "to": "c5",
+          "verb": "delivers_to"
+        }
+      ]
+    },
+    "error": "\"create order\" can't be a component's name: use 1 to 64 letters, digits, hyphens or underscores, starting with a letter."
+  },
+  {
+    "why": "a table name too short",
+    "design": {
+      "name": "orders",
+      "region": "us-east-1",
+      "components": [
+        {
+          "id": "c1",
+          "kind": "http_api",
+          "name": "orders-api"
+        },
+        {
+          "id": "c2",
+          "kind": "lambda_function",
+          "name": "create-order"
+        },
+        {
+          "id": "c3",
+          "kind": "dynamo_table",
+          "name": "ab"
+        },
+        {
+          "id": "c4",
+          "kind": "event_bus",
+          "name": "orders-bus"
+        },
+        {
+          "id": "c5",
+          "kind": "lambda_function",
+          "name": "audit"
+        }
+      ],
+      "connections": [
+        {
+          "from": "c1",
+          "to": "c2",
+          "verb": "routes_to"
+        },
+        {
+          "from": "c2",
+          "to": "c3",
+          "verb": "writes"
+        },
+        {
+          "from": "c2",
+          "to": "c4",
+          "verb": "publishes"
+        },
+        {
+          "from": "c4",
+          "to": "c5",
+          "verb": "delivers_to"
+        }
+      ]
+    },
+    "error": "\"ab\" can't be a component's name: use 3 to 64 letters, digits, hyphens or underscores, starting with a letter."
+  },
+  {
+    "why": "a name starting with a digit",
+    "design": {
+      "name": "orders",
+      "region": "us-east-1",
+      "components": [
+        {
+          "id": "c1",
+          "kind": "http_api",
+          "name": "orders-api"
+        },
+        {
+          "id": "c2",
+          "kind": "lambda_function",
+          "name": "create-order"
+        },
+        {
+          "id": "c3",
+          "kind": "dynamo_table",
+          "name": "orders"
+        },
+        {
+          "id": "c4",
+          "kind": "event_bus",
+          "name": "orders-bus"
+        },
+        {
+          "id": "c5",
+          "kind": "lambda_function",
+          "name": "1audit"
+        }
+      ],
+      "connections": [
+        {
+          "from": "c1",
+          "to": "c2",
+          "verb": "routes_to"
+        },
+        {
+          "from": "c2",
+          "to": "c3",
+          "verb": "writes"
+        },
+        {
+          "from": "c2",
+          "to": "c4",
+          "verb": "publishes"
+        },
+        {
+          "from": "c4",
+          "to": "c5",
+          "verb": "delivers_to"
+        }
+      ]
+    },
+    "error": "\"1audit\" can't be a component's name: use 1 to 64 letters, digits, hyphens or underscores, starting with a letter."
+  },
+  {
+    "why": "names the code would read as one",
+    "design": {
+      "name": "orders",
+      "region": "us-east-1",
+      "components": [
+        {
+          "id": "c1",
+          "kind": "http_api",
+          "name": "orders-api"
+        },
+        {
+          "id": "c2",
+          "kind": "lambda_function",
+          "name": "create-order"
+        },
+        {
+          "id": "c3",
+          "kind": "dynamo_table",
+          "name": "orders"
+        },
+        {
+          "id": "c4",
+          "kind": "event_bus",
+          "name": "orders-bus"
+        },
+        {
+          "id": "c5",
+          "kind": "lambda_function",
+          "name": "audit"
+        },
+        {
+          "id": "c6",
+          "kind": "sqs_queue",
+          "name": "orders_api"
+        }
+      ],
+      "connections": [
+        {
+          "from": "c1",
+          "to": "c2",
+          "verb": "routes_to"
+        },
+        {
+          "from": "c2",
+          "to": "c3",
+          "verb": "writes"
+        },
+        {
+          "from": "c2",
+          "to": "c4",
+          "verb": "publishes"
+        },
+        {
+          "from": "c4",
+          "to": "c5",
+          "verb": "delivers_to"
+        }
+      ]
+    },
+    "error": "Two components are named orders_api: each needs its own name."
+  },
+  {
+    "why": "two components with one id",
+    "design": {
+      "name": "orders",
+      "region": "us-east-1",
+      "components": [
+        {
+          "id": "c1",
+          "kind": "http_api",
+          "name": "orders-api"
+        },
+        {
+          "id": "c2",
+          "kind": "lambda_function",
+          "name": "create-order"
+        },
+        {
+          "id": "c3",
+          "kind": "dynamo_table",
+          "name": "orders"
+        },
+        {
+          "id": "c4",
+          "kind": "event_bus",
+          "name": "orders-bus"
+        },
+        {
+          "id": "c2",
+          "kind": "lambda_function",
+          "name": "audit"
+        }
+      ],
+      "connections": [
+        {
+          "from": "c1",
+          "to": "c2",
+          "verb": "routes_to"
+        },
+        {
+          "from": "c2",
+          "to": "c3",
+          "verb": "writes"
+        },
+        {
+          "from": "c2",
+          "to": "c4",
+          "verb": "publishes"
+        },
+        {
+          "from": "c4",
+          "to": "c5",
+          "verb": "delivers_to"
+        }
+      ]
+    },
+    "error": "Two components share the id c2: each needs its own."
+  },
+  {
+    "why": "a table that writes a function",
+    "design": {
+      "name": "orders",
+      "region": "us-east-1",
+      "components": [
+        {
+          "id": "c1",
+          "kind": "http_api",
+          "name": "orders-api"
+        },
+        {
+          "id": "c2",
+          "kind": "lambda_function",
+          "name": "create-order"
+        },
+        {
+          "id": "c3",
+          "kind": "dynamo_table",
+          "name": "orders"
+        },
+        {
+          "id": "c4",
+          "kind": "event_bus",
+          "name": "orders-bus"
+        },
+        {
+          "id": "c5",
+          "kind": "lambda_function",
+          "name": "audit"
+        }
+      ],
+      "connections": [
+        {
+          "from": "c1",
+          "to": "c2",
+          "verb": "routes_to"
+        },
+        {
+          "from": "c2",
+          "to": "c3",
+          "verb": "writes"
+        },
+        {
+          "from": "c2",
+          "to": "c4",
+          "verb": "publishes"
+        },
+        {
+          "from": "c4",
+          "to": "c5",
+          "verb": "delivers_to"
+        },
+        {
+          "from": "c3",
+          "to": "c2",
+          "verb": "writes"
+        }
+      ]
+    },
+    "error": "Tables and buckets are read and written by functions; they start nothing here."
+  },
+  {
+    "why": "a connection to nothing drawn",
+    "design": {
+      "name": "orders",
+      "region": "us-east-1",
+      "components": [
+        {
+          "id": "c1",
+          "kind": "http_api",
+          "name": "orders-api"
+        },
+        {
+          "id": "c2",
+          "kind": "lambda_function",
+          "name": "create-order"
+        },
+        {
+          "id": "c3",
+          "kind": "dynamo_table",
+          "name": "orders"
+        },
+        {
+          "id": "c4",
+          "kind": "event_bus",
+          "name": "orders-bus"
+        },
+        {
+          "id": "c5",
+          "kind": "lambda_function",
+          "name": "audit"
+        }
+      ],
+      "connections": [
+        {
+          "from": "c1",
+          "to": "c2",
+          "verb": "routes_to"
+        },
+        {
+          "from": "c2",
+          "to": "c3",
+          "verb": "writes"
+        },
+        {
+          "from": "c2",
+          "to": "c4",
+          "verb": "publishes"
+        },
+        {
+          "from": "c4",
+          "to": "c5",
+          "verb": "delivers_to"
+        },
+        {
+          "from": "c2",
+          "to": "c9",
+          "verb": "invokes"
+        }
+      ]
+    },
+    "error": "A connection joins a component that isn't in the design."
+  },
+  {
+    "why": "a function that invokes itself",
+    "design": {
+      "name": "orders",
+      "region": "us-east-1",
+      "components": [
+        {
+          "id": "c1",
+          "kind": "http_api",
+          "name": "orders-api"
+        },
+        {
+          "id": "c2",
+          "kind": "lambda_function",
+          "name": "create-order"
+        },
+        {
+          "id": "c3",
+          "kind": "dynamo_table",
+          "name": "orders"
+        },
+        {
+          "id": "c4",
+          "kind": "event_bus",
+          "name": "orders-bus"
+        },
+        {
+          "id": "c5",
+          "kind": "lambda_function",
+          "name": "audit"
+        }
+      ],
+      "connections": [
+        {
+          "from": "c1",
+          "to": "c2",
+          "verb": "routes_to"
+        },
+        {
+          "from": "c2",
+          "to": "c3",
+          "verb": "writes"
+        },
+        {
+          "from": "c2",
+          "to": "c4",
+          "verb": "publishes"
+        },
+        {
+          "from": "c4",
+          "to": "c5",
+          "verb": "delivers_to"
+        },
+        {
+          "from": "c2",
+          "to": "c2",
+          "verb": "invokes"
+        }
+      ]
+    },
+    "error": "A component can't connect to itself."
+  },
+  {
+    "why": "the same connection twice",
+    "design": {
+      "name": "orders",
+      "region": "us-east-1",
+      "components": [
+        {
+          "id": "c1",
+          "kind": "http_api",
+          "name": "orders-api"
+        },
+        {
+          "id": "c2",
+          "kind": "lambda_function",
+          "name": "create-order"
+        },
+        {
+          "id": "c3",
+          "kind": "dynamo_table",
+          "name": "orders"
+        },
+        {
+          "id": "c4",
+          "kind": "event_bus",
+          "name": "orders-bus"
+        },
+        {
+          "id": "c5",
+          "kind": "lambda_function",
+          "name": "audit"
+        }
+      ],
+      "connections": [
+        {
+          "from": "c1",
+          "to": "c2",
+          "verb": "routes_to"
+        },
+        {
+          "from": "c2",
+          "to": "c3",
+          "verb": "writes"
+        },
+        {
+          "from": "c2",
+          "to": "c4",
+          "verb": "publishes"
+        },
+        {
+          "from": "c4",
+          "to": "c5",
+          "verb": "delivers_to"
+        },
+        {
+          "from": "c2",
+          "to": "c3",
+          "verb": "writes"
+        }
+      ]
+    },
+    "error": "The same connection is drawn twice."
+  },
+  {
+    "why": "not a region",
+    "design": {
+      "name": "orders",
+      "region": "mars",
+      "components": [
+        {
+          "id": "c1",
+          "kind": "http_api",
+          "name": "orders-api"
+        },
+        {
+          "id": "c2",
+          "kind": "lambda_function",
+          "name": "create-order"
+        },
+        {
+          "id": "c3",
+          "kind": "dynamo_table",
+          "name": "orders"
+        },
+        {
+          "id": "c4",
+          "kind": "event_bus",
+          "name": "orders-bus"
+        },
+        {
+          "id": "c5",
+          "kind": "lambda_function",
+          "name": "audit"
+        }
+      ],
+      "connections": [
+        {
+          "from": "c1",
+          "to": "c2",
+          "verb": "routes_to"
+        },
+        {
+          "from": "c2",
+          "to": "c3",
+          "verb": "writes"
+        },
+        {
+          "from": "c2",
+          "to": "c4",
+          "verb": "publishes"
+        },
+        {
+          "from": "c4",
+          "to": "c5",
+          "verb": "delivers_to"
+        }
+      ]
+    },
+    "error": "mars is not an AWS region (us-east-1, eu-west-1…)."
+  },
+  {
+    "why": "a region with four digits",
+    "design": {
+      "name": "orders",
+      "region": "us-east-1000",
+      "components": [
+        {
+          "id": "c1",
+          "kind": "http_api",
+          "name": "orders-api"
+        },
+        {
+          "id": "c2",
+          "kind": "lambda_function",
+          "name": "create-order"
+        },
+        {
+          "id": "c3",
+          "kind": "dynamo_table",
+          "name": "orders"
+        },
+        {
+          "id": "c4",
+          "kind": "event_bus",
+          "name": "orders-bus"
+        },
+        {
+          "id": "c5",
+          "kind": "lambda_function",
+          "name": "audit"
+        }
+      ],
+      "connections": [
+        {
+          "from": "c1",
+          "to": "c2",
+          "verb": "routes_to"
+        },
+        {
+          "from": "c2",
+          "to": "c3",
+          "verb": "writes"
+        },
+        {
+          "from": "c2",
+          "to": "c4",
+          "verb": "publishes"
+        },
+        {
+          "from": "c4",
+          "to": "c5",
+          "verb": "delivers_to"
+        }
+      ]
+    },
+    "error": "us-east-1000 is not an AWS region (us-east-1, eu-west-1…)."
+  },
+  {
+    "why": "a design name starting with a digit",
+    "design": {
+      "name": "2025 orders",
+      "region": "us-east-1",
+      "components": [
+        {
+          "id": "c1",
+          "kind": "http_api",
+          "name": "orders-api"
+        },
+        {
+          "id": "c2",
+          "kind": "lambda_function",
+          "name": "create-order"
+        },
+        {
+          "id": "c3",
+          "kind": "dynamo_table",
+          "name": "orders"
+        },
+        {
+          "id": "c4",
+          "kind": "event_bus",
+          "name": "orders-bus"
+        },
+        {
+          "id": "c5",
+          "kind": "lambda_function",
+          "name": "audit"
+        }
+      ],
+      "connections": [
+        {
+          "from": "c1",
+          "to": "c2",
+          "verb": "routes_to"
+        },
+        {
+          "from": "c2",
+          "to": "c3",
+          "verb": "writes"
+        },
+        {
+          "from": "c2",
+          "to": "c4",
+          "verb": "publishes"
+        },
+        {
+          "from": "c4",
+          "to": "c5",
+          "verb": "delivers_to"
+        }
+      ]
+    },
+    "error": "Name the design with a letter first, then letters, digits, hyphens or underscores, up to 64: its stack and files are named after it."
+  },
+  {
+    "why": "an API that routes to two functions",
+    "design": {
+      "name": "orders",
+      "region": "us-east-1",
+      "components": [
+        {
+          "id": "c1",
+          "kind": "http_api",
+          "name": "orders-api"
+        },
+        {
+          "id": "c2",
+          "kind": "lambda_function",
+          "name": "create-order"
+        },
+        {
+          "id": "c3",
+          "kind": "dynamo_table",
+          "name": "orders"
+        },
+        {
+          "id": "c4",
+          "kind": "event_bus",
+          "name": "orders-bus"
+        },
+        {
+          "id": "c5",
+          "kind": "lambda_function",
+          "name": "audit"
+        }
+      ],
+      "connections": [
+        {
+          "from": "c1",
+          "to": "c2",
+          "verb": "routes_to"
+        },
+        {
+          "from": "c2",
+          "to": "c3",
+          "verb": "writes"
+        },
+        {
+          "from": "c2",
+          "to": "c4",
+          "verb": "publishes"
+        },
+        {
+          "from": "c4",
+          "to": "c5",
+          "verb": "delivers_to"
+        },
+        {
+          "from": "c1",
+          "to": "c5",
+          "verb": "routes_to"
+        }
+      ]
+    },
+    "error": "An API routes to one function here: every route goes to it."
+  },
+  {
+    "why": "a bus that delivers to its only publisher",
+    "design": {
+      "name": "orders",
+      "region": "us-east-1",
+      "components": [
+        {
+          "id": "c1",
+          "kind": "http_api",
+          "name": "orders-api"
+        },
+        {
+          "id": "c2",
+          "kind": "lambda_function",
+          "name": "create-order"
+        },
+        {
+          "id": "c3",
+          "kind": "dynamo_table",
+          "name": "orders"
+        },
+        {
+          "id": "c4",
+          "kind": "event_bus",
+          "name": "orders-bus"
+        },
+        {
+          "id": "c5",
+          "kind": "lambda_function",
+          "name": "audit"
+        }
+      ],
+      "connections": [
+        {
+          "from": "c1",
+          "to": "c2",
+          "verb": "routes_to"
+        },
+        {
+          "from": "c2",
+          "to": "c3",
+          "verb": "writes"
+        },
+        {
+          "from": "c2",
+          "to": "c4",
+          "verb": "publishes"
+        },
+        {
+          "from": "c4",
+          "to": "c2",
+          "verb": "delivers_to"
+        }
+      ]
+    },
+    "error": "create-order is the only one publishing to orders-bus, which delivers to it: it would take its own events, again and again. Have the bus deliver to another function."
+  },
+  {
+    "why": "a bus that delivers to one of two publishers",
+    "design": {
+      "name": "orders",
+      "region": "us-east-1",
+      "components": [
+        {
+          "id": "c1",
+          "kind": "http_api",
+          "name": "orders-api"
+        },
+        {
+          "id": "c2",
+          "kind": "lambda_function",
+          "name": "create-order"
+        },
+        {
+          "id": "c3",
+          "kind": "dynamo_table",
+          "name": "orders"
+        },
+        {
+          "id": "c4",
+          "kind": "event_bus",
+          "name": "orders-bus"
+        },
+        {
+          "id": "c5",
+          "kind": "lambda_function",
+          "name": "audit"
+        }
+      ],
+      "connections": [
+        {
+          "from": "c1",
+          "to": "c2",
+          "verb": "routes_to"
+        },
+        {
+          "from": "c2",
+          "to": "c3",
+          "verb": "writes"
+        },
+        {
+          "from": "c2",
+          "to": "c4",
+          "verb": "publishes"
+        },
+        {
+          "from": "c4",
+          "to": "c5",
+          "verb": "delivers_to"
+        },
+        {
+          "from": "c5",
+          "to": "c4",
+          "verb": "publishes"
+        }
+      ]
+    },
+    "error": null
+  },
+  {
+    "why": "two functions that take each other's events on a bus",
+    "design": {
+      "name": "orders",
+      "region": "us-east-1",
+      "components": [
+        {
+          "id": "c1",
+          "kind": "http_api",
+          "name": "orders-api"
+        },
+        {
+          "id": "c2",
+          "kind": "lambda_function",
+          "name": "create-order"
+        },
+        {
+          "id": "c3",
+          "kind": "dynamo_table",
+          "name": "orders"
+        },
+        {
+          "id": "c4",
+          "kind": "event_bus",
+          "name": "orders-bus"
+        },
+        {
+          "id": "c5",
+          "kind": "lambda_function",
+          "name": "audit"
+        }
+      ],
+      "connections": [
+        {
+          "from": "c1",
+          "to": "c2",
+          "verb": "routes_to"
+        },
+        {
+          "from": "c2",
+          "to": "c3",
+          "verb": "writes"
+        },
+        {
+          "from": "c2",
+          "to": "c4",
+          "verb": "publishes"
+        },
+        {
+          "from": "c4",
+          "to": "c5",
+          "verb": "delivers_to"
+        },
+        {
+          "from": "c5",
+          "to": "c4",
+          "verb": "publishes"
+        },
+        {
+          "from": "c4",
+          "to": "c2",
+          "verb": "delivers_to"
+        }
+      ]
+    },
+    "error": "create-order and audit would invoke each other without end: create-order → audit → create-order. Remove one of those connections."
+  },
+  {
+    "why": "a function that sends to a queue that delivers to it",
+    "design": {
+      "name": "orders",
+      "region": "us-east-1",
+      "components": [
+        {
+          "id": "c1",
+          "kind": "http_api",
+          "name": "orders-api"
+        },
+        {
+          "id": "c2",
+          "kind": "lambda_function",
+          "name": "create-order"
+        },
+        {
+          "id": "c3",
+          "kind": "dynamo_table",
+          "name": "orders"
+        },
+        {
+          "id": "c4",
+          "kind": "event_bus",
+          "name": "orders-bus"
+        },
+        {
+          "id": "c5",
+          "kind": "lambda_function",
+          "name": "audit"
+        },
+        {
+          "id": "c6",
+          "kind": "sqs_queue",
+          "name": "jobs"
+        }
+      ],
+      "connections": [
+        {
+          "from": "c1",
+          "to": "c2",
+          "verb": "routes_to"
+        },
+        {
+          "from": "c2",
+          "to": "c3",
+          "verb": "writes"
+        },
+        {
+          "from": "c2",
+          "to": "c4",
+          "verb": "publishes"
+        },
+        {
+          "from": "c4",
+          "to": "c5",
+          "verb": "delivers_to"
+        },
+        {
+          "from": "c2",
+          "to": "c6",
+          "verb": "publishes"
+        },
+        {
+          "from": "c6",
+          "to": "c2",
+          "verb": "delivers_to"
+        }
+      ]
+    },
+    "error": "create-order would invoke itself without end: what it sends comes back to it. Remove one of those connections."
+  },
+  {
+    "why": "a topic that reaches its publisher through a queue",
+    "design": {
+      "name": "orders",
+      "region": "us-east-1",
+      "components": [
+        {
+          "id": "c1",
+          "kind": "http_api",
+          "name": "orders-api"
+        },
+        {
+          "id": "c2",
+          "kind": "lambda_function",
+          "name": "create-order"
+        },
+        {
+          "id": "c3",
+          "kind": "dynamo_table",
+          "name": "orders"
+        },
+        {
+          "id": "c4",
+          "kind": "event_bus",
+          "name": "orders-bus"
+        },
+        {
+          "id": "c5",
+          "kind": "lambda_function",
+          "name": "audit"
+        },
+        {
+          "id": "c6",
+          "kind": "sqs_queue",
+          "name": "jobs"
+        },
+        {
+          "id": "c7",
+          "kind": "sns_topic",
+          "name": "events"
+        }
+      ],
+      "connections": [
+        {
+          "from": "c1",
+          "to": "c2",
+          "verb": "routes_to"
+        },
+        {
+          "from": "c2",
+          "to": "c3",
+          "verb": "writes"
+        },
+        {
+          "from": "c2",
+          "to": "c4",
+          "verb": "publishes"
+        },
+        {
+          "from": "c4",
+          "to": "c5",
+          "verb": "delivers_to"
+        },
+        {
+          "from": "c2",
+          "to": "c7",
+          "verb": "publishes"
+        },
+        {
+          "from": "c7",
+          "to": "c6",
+          "verb": "delivers_to"
+        },
+        {
+          "from": "c6",
+          "to": "c2",
+          "verb": "delivers_to"
+        }
+      ]
+    },
+    "error": "create-order would invoke itself without end: what it sends comes back to it. Remove one of those connections."
+  },
+  {
+    "why": "three functions in a ring",
+    "design": {
+      "name": "orders",
+      "region": "us-east-1",
+      "components": [
+        {
+          "id": "c1",
+          "kind": "http_api",
+          "name": "orders-api"
+        },
+        {
+          "id": "c2",
+          "kind": "lambda_function",
+          "name": "create-order"
+        },
+        {
+          "id": "c3",
+          "kind": "dynamo_table",
+          "name": "orders"
+        },
+        {
+          "id": "c4",
+          "kind": "event_bus",
+          "name": "orders-bus"
+        },
+        {
+          "id": "c5",
+          "kind": "lambda_function",
+          "name": "audit"
+        },
+        {
+          "id": "c6",
+          "kind": "lambda_function",
+          "name": "notify"
+        }
+      ],
+      "connections": [
+        {
+          "from": "c1",
+          "to": "c2",
+          "verb": "routes_to"
+        },
+        {
+          "from": "c2",
+          "to": "c3",
+          "verb": "writes"
+        },
+        {
+          "from": "c2",
+          "to": "c4",
+          "verb": "publishes"
+        },
+        {
+          "from": "c4",
+          "to": "c5",
+          "verb": "delivers_to"
+        },
+        {
+          "from": "c5",
+          "to": "c6",
+          "verb": "invokes"
+        },
+        {
+          "from": "c6",
+          "to": "c2",
+          "verb": "invokes"
+        }
+      ]
+    },
+    "error": "create-order, audit and notify would invoke each other without end: create-order → audit → notify → create-order. Remove one of those connections."
+  },
+  {
+    "why": "functions that hand work on without coming back",
+    "design": {
+      "name": "orders",
+      "region": "us-east-1",
+      "components": [
+        {
+          "id": "c1",
+          "kind": "http_api",
+          "name": "orders-api"
+        },
+        {
+          "id": "c2",
+          "kind": "lambda_function",
+          "name": "create-order"
+        },
+        {
+          "id": "c3",
+          "kind": "dynamo_table",
+          "name": "orders"
+        },
+        {
+          "id": "c4",
+          "kind": "event_bus",
+          "name": "orders-bus"
+        },
+        {
+          "id": "c5",
+          "kind": "lambda_function",
+          "name": "audit"
+        },
+        {
+          "id": "c6",
+          "kind": "lambda_function",
+          "name": "notify"
+        }
+      ],
+      "connections": [
+        {
+          "from": "c1",
+          "to": "c2",
+          "verb": "routes_to"
+        },
+        {
+          "from": "c2",
+          "to": "c3",
+          "verb": "writes"
+        },
+        {
+          "from": "c2",
+          "to": "c4",
+          "verb": "publishes"
+        },
+        {
+          "from": "c4",
+          "to": "c5",
+          "verb": "delivers_to"
+        },
+        {
+          "from": "c5",
+          "to": "c6",
+          "verb": "invokes"
+        }
+      ]
+    },
+    "error": null
+  }
+]

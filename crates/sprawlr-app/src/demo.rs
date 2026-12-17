@@ -16,7 +16,7 @@ pub fn snapshot() -> sprawlr_domain::Snapshot {
 fn analysed(mut g: ArchGraph) -> sprawlr_domain::Snapshot {
     sprawlr_domain::iam::apply(&mut g);
     sprawlr_domain::infer::infer(&mut g);
-    g.snapshot()
+    g.snapshot_at(read_at())
 }
 
 /// The demo as a scan two days earlier would have read it: the reports bucket did not exist
@@ -46,13 +46,18 @@ pub fn earlier() -> sprawlr_domain::Snapshot {
     );
     old.account = s.nodes.iter().find_map(|n| n.account.clone());
     g.upsert_node(old);
-    let mut s = g.snapshot();
-    s.taken_at -= chrono::Duration::days(2);
-    s
+    g.snapshot_at(read_at() - chrono::Duration::days(2))
 }
 
-/// Attach what changed since [`earlier`] to a demo snapshot.
+/// When the demo account was read: the time its evidence and its error logs carry. A demo
+/// snapshot says so, so its logs read minutes old, not as old as the day it was generated.
+pub fn read_at() -> chrono::DateTime<chrono::Utc> {
+    sprawlr_domain::fixtures::READ_AT.parse().expect("the fixture's read time")
+}
+
+/// Attach what changed since [`earlier`] to a demo snapshot, read when the fixture was.
 pub fn with_changes(mut s: sprawlr_domain::Snapshot) -> sprawlr_domain::Snapshot {
+    s.taken_at = read_at();
     s.changes = sprawlr_domain::changes::compare(&earlier(), &s);
     s
 }

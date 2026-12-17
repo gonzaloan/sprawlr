@@ -173,7 +173,12 @@ export interface Flow {
   hops: Hop[];
   stages: number;
   runs_24h: number | null;
+  /** The caller's path once (the most any of its components saw), plus the background. */
   errors_24h: number;
+  /** Errors a day at each component, its share of any shared with other flows. */
+  errors_at?: { node: string; count: number }[];
+  /** Components on it that do its work but count no errors sprawlr can read: a zero there isn't "none". */
+  unmeasured?: string[];
   sync_depth: number;
   sync_latency_ms: number | null;
   slowest: string | null;
@@ -212,13 +217,6 @@ export interface Insights {
   capacity: Capacity[];
   insights: Insight[];
   lifecycle: Lifecycle[];
-}
-
-/** Generated Markdown page (docs.rs). */
-export interface DocFile {
-  path: string;
-  title: string;
-  content: string;
 }
 
 /** attrs.metrics entries written by telemetry.rs (24 hourly values, oldest first). */

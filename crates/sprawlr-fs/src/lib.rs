@@ -4,7 +4,7 @@
 use sprawlr_app::{DesktopSettings, SettingsStore, SnapshotStore};
 use sprawlr_docs::DocFile;
 use sprawlr_domain::Snapshot;
-use sprawlr_iac::CodeFile;
+use sprawlr_iac::{is_starter_path, CodeFile};
 use std::path::{Component, Path, PathBuf};
 
 /// One JSON file holding the latest snapshot (the desktop app reopens on it), and a
@@ -162,16 +162,21 @@ pub fn write_export(root: &Path, code: &[CodeFile], docs: &[DocFile]) -> anyhow:
     let empty = std::fs::read_dir(root)?.next().is_none();
     anyhow::ensure!(
         empty || previous.is_some(),
-        "{} already has files sprawlr did not write. Pick an empty folder, or the folder of an earlier export",
+        "{} already has files sprawlr did not write. Pick an empty folder, or one sprawlr wrote before",
         root.display()
     );
     let docs: Vec<(String, &str)> = docs.iter().map(|d| (format!("docs/{}", d.path), d.content.as_str())).collect();
+    // A function's code is written once, then it is the person's: never over, never removed.
+    let (starters, code): (Vec<&CodeFile>, Vec<&CodeFile>) = code.iter().partition(|f| f.is_starter());
+    let new_starters: Vec<(&str, &str)> =
+        starters.iter().filter(|f| !root.join(&f.path).exists()).map(|f| (f.path.as_str(), f.content.as_str())).collect();
+    anyhow::ensure!(new_starters.iter().all(|(p, _)| inside(p)), "refusing to write outside the folder");
     let mut files: Vec<(&str, &str)> = code.iter().map(|f| (f.path.as_str(), f.content.as_str())).collect();
     files.extend(docs.iter().map(|(p, c)| (p.as_str(), *c)));
-    let n = write_all(root, files.clone())?;
+    let n = write_all(root, files.clone())? + write_all(root, new_starters)?;
 
     let written: std::collections::BTreeSet<&str> = files.iter().map(|(p, _)| *p).collect();
-    for old in previous.iter().flatten().filter(|p| !written.contains(p.as_str()) && inside(p)) {
+    for old in previous.iter().flatten().filter(|p| !written.contains(p.as_str()) && inside(p) && !is_starter_path(p)) {
         let path = root.join(old);
         let _ = std::fs::remove_file(&path);
         // A folder the export no longer writes into goes too, if nothing else is in it.
@@ -323,5 +328,20 @@ mod tests {
         assert!(!dir.join("terraform/shared.tf").exists(), "a file only the last export had is removed");
         assert!(!dir.join("cloudformation").exists(), "and its folder, once empty");
         assert!(dir.join("terraform/terraform.tfvars").exists(), "what the person added stays");
+    }
+
+    #[test]
+    fn a_functions_code_is_written_once_then_left_to_the_person() {
+        let dir = temp("export-starters").join("out");
+        let file = |p: &str, c: &str| CodeFile { path: p.into(), content: c.into() };
+        write_export(&dir, &[file("README.md", "v1"), file("functions/api/index.mjs", "starter")], &[]).unwrap();
+        std::fs::write(dir.join("functions/api/index.mjs"), "the person's code").unwrap();
+
+        write_export(&dir, &[file("README.md", "v2"), file("functions/api/index.mjs", "starter")], &[]).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("functions/api/index.mjs")).unwrap(), "the person's code", "never written over");
+        assert_eq!(std::fs::read_to_string(dir.join("README.md")).unwrap(), "v2");
+
+        write_export(&dir, &[file("README.md", "v3")], &[]).unwrap();
+        assert!(dir.join("functions/api/index.mjs").exists(), "a function drawn no more keeps its code");
     }
 }

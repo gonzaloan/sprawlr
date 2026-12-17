@@ -9,13 +9,18 @@ describe("status", () => {
   it("is computed in Rust and stored with the demo snapshot", () => {
     const s = statusOf(snap)!;
     expect(s.level).toBe("act_now");
-    expect(s.headline).toBe("2 to act on now, 3 to plan for");
+    expect(s.headline).toBe("2 to act on now, 4 to plan for");
     expect(s.items.slice(0, 3).map((i) => i.title)).toEqual([
-      "Errors start at InvoiceProcessor",
+      "Errors start at checkout-api",
+      "In the background, errors start at InvoiceProcessor",
       "checkout-orders-db saturates first",
-      "InvoicesTable is on 2 flows",
     ]);
     expect(monthlyCost(s.cleanup.monthly_cost)).toBe("$37");
+    expect(monthlyCost(3.65), "a small cost keeps its cents, so the list and the detail say the same").toBe("$3.65");
+    expect(monthlyCost(0.4)).toBe("$0.40");
+    expect(monthlyCost(10.4)).toBe("$10");
+    expect(monthlyCost(9.996), "rounded before choosing how").toBe("$10");
+    expect(monthlyCost(0.001)).toBe("under $0.01");
   });
 
   it("reads time like a person", () => {

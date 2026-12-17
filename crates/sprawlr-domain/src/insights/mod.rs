@@ -78,8 +78,16 @@ pub struct Flow {
     pub stages: usize,
     /// Executions in the last 24 h, from the entry point's traffic metric.
     pub runs_24h: Option<f64>,
-    /// Errors in the last 24 h across the flow's resources.
+    /// Errors in the last 24 h: the caller's synchronous path once (the most any of its components
+    /// saw: one failure shows at each of them), plus the work done in the background.
     pub errors_24h: f64,
+    /// Errors in the last 24 h at each of its components, its share of any shared with other flows.
+    #[serde(default)]
+    pub errors_at: Vec<NodeErrors>,
+    /// Components on it that do its work but count no errors (no metric, no logs): its count
+    /// leaves them out, so a zero isn't "none".
+    #[serde(default)]
+    pub unmeasured: Vec<NodeId>,
     /// Longest synchronous chain from the entry point (number of hops).
     pub sync_depth: usize,
     /// Sum of p95 latencies along that chain.
@@ -89,6 +97,35 @@ pub struct Flow {
     /// Most frequent error messages across the flow's resources (when logs were read).
     #[serde(default)]
     pub top_errors: Vec<FlowError>,
+}
+
+/// A limit closer than this many times today's traffic is to act on now; further, to plan for.
+pub const ACT_NOW_HEADROOM: f64 = 1.2;
+
+/// Less than this many errors a day, rounded, is none: a flow or a component with fewer has no mark.
+pub const LEAST_ERRORS: f64 = 0.5;
+
+impl Flow {
+    /// Whether `id` is on the synchronous path from the entry: what answers whatever started the flow.
+    pub fn on_entry_path(&self, id: &NodeId) -> bool {
+        *id == self.entry || self.hops.iter().any(|h| &h.to == id && h.stage == 0)
+    }
+
+    /// Whether `id` answers a caller who waits for it: on the entry path of a flow the internet starts.
+    /// A schedule or an event has no caller; what fails there happens in the background.
+    pub fn answers_caller(&self, id: &NodeId) -> bool {
+        self.trigger == Trigger::Internet && self.on_entry_path(id)
+    }
+
+    pub fn has_errors(&self) -> bool {
+        self.errors_24h >= LEAST_ERRORS
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NodeErrors {
+    pub node: NodeId,
+    pub count: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

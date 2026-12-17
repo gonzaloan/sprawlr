@@ -25,15 +25,23 @@ pub(super) fn runs(n: &Node) -> Option<f64> {
     ["requests", "invocations", "started", "sent", "published"].iter().find_map(|k| total(n, k))
 }
 
+/// The metrics that count a component's errors: failed invocations, 5xx, failed executions.
+const ERROR_METRICS: [&str; 3] = ["errors", "errors_5xx", "failed"];
+
 /// Errors in 24 h. The error metric is authoritative (a failed invocation, a 5xx); error lines
 /// in logs count only where no such metric exists (ECS services, EC2 instances).
 pub(super) fn errors(n: &Node) -> f64 {
-    let metric: Vec<f64> = ["errors", "errors_5xx", "failed"].iter().filter_map(|k| total(n, k)).collect();
+    let metric: Vec<f64> = ERROR_METRICS.iter().filter_map(|k| total(n, k)).collect();
     if metric.is_empty() {
         crate::logs::of(n).map_or(0.0, |l| l.total)
     } else {
         metric.iter().sum()
     }
+}
+
+/// Whether a component counts its errors: a metric for them, or its logs.
+pub(super) fn measures_errors(n: &Node) -> bool {
+    ERROR_METRICS.iter().any(|k| total(n, k).is_some()) || crate::logs::of(n).is_some()
 }
 
 pub(super) fn latency_ms(n: &Node) -> Option<f64> {

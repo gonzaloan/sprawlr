@@ -1,18 +1,15 @@
 import { useState } from "react";
-import { sinceLabel, timeAgo, type Changes, type Index } from "../../domain";
+import type { Changes, Index } from "../../domain";
 
 const SHOWN = 5;
 
-/** What changed since the previous scan, most telling first. Rows about a resource open it. */
+/** What changed since the previous scan, most telling first, under a heading that says since when. Rows about a resource open it. */
 export function ChangesCard({ changes, ix, onNode }: { changes: Changes; ix: Index; onNode: (id: string) => void }) {
   const [all, setAll] = useState(false);
   const rows = changes.rows ?? [];
   if (!rows.length) {
     return (
       <section className="changes">
-        <h3>
-          Since {sinceLabel(changes)} <span className="muted small">({timeAgo(changes.since, new Date())})</span>
-        </h3>
         <p className="muted small">Nothing changed.</p>
       </section>
     );
@@ -20,9 +17,6 @@ export function ChangesCard({ changes, ix, onNode }: { changes: Changes; ix: Ind
   const shown = all ? rows : rows.slice(0, SHOWN);
   return (
     <section className="changes" aria-label="What changed since the previous scan">
-      <h3>
-        Since {sinceLabel(changes)} <span className="muted small">({timeAgo(changes.since, new Date())})</span>
-      </h3>
       <p className="changes__summary">{changes.summary}.</p>
       <ul className="changes__list">
         {shown.map((r, i) => {

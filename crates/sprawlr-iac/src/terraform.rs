@@ -3,14 +3,44 @@
 //! the way `terraform fmt` leaves it.
 
 use crate::cloudformation::describe;
-use crate::model::CodeFile;
-use crate::naming::{terraform_attribute, terraform_top_attribute};
+use crate::model::{CodeFile, STARTERS};
+use crate::naming::{json_in_awscc, partition, terraform_attribute, terraform_top_attribute};
 use crate::plan::{Export, Reference, Val};
 use crate::schema::Shape;
 use std::collections::BTreeSet;
 use std::fmt::Write;
 
 pub const PROVIDER_VERSION: &str = "~> 1.0";
+/// For a design's functions only: their code is zipped (`archive`) and uploaded (`aws`, which
+/// writes S3 objects; Cloud Control can't).
+const AWS_PROVIDER_VERSION: &str = "~> 6.0";
+const ARCHIVE_PROVIDER_VERSION: &str = "~> 2.7";
+
+/// Each function whose code comes from its folder: its resource, and the folder.
+fn packaged(e: &Export) -> Vec<(usize, &str)> {
+    e.in_terraform()
+        .into_iter()
+        .filter_map(|i| match e.resources[i].properties.get("Code") {
+            Some(Val::Package(dir)) => Some((i, dir.as_str())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Where each function's code is zipped from and uploaded to, so a change to it deploys again.
+fn code(e: &Export) -> String {
+    let mut s = String::from(
+        "# The code of each function, zipped from its folder in functions/ and uploaded to a bucket of its own.\n# A change to the code changes the key, and the function is deployed again.\n\nresource \"awscc_s3_bucket\" \"function_code\" {\n}\n",
+    );
+    for (i, dir) in packaged(e) {
+        let name = &e.resources[i].tf_name;
+        let _ = write!(
+            s,
+            "\ndata \"archive_file\" {name:?} {{\n  type             = \"zip\"\n  source_dir       = \"${{path.module}}/../{STARTERS}{dir}\"\n  output_path      = \"${{path.module}}/.build/{dir}.zip\"\n  output_file_mode = \"0644\"\n}}\n\nresource \"aws_s3_object\" {name:?} {{\n  bucket = awscc_s3_bucket.function_code.bucket_name\n  key    = \"{dir}/${{data.archive_file.{name}.output_md5}}.zip\"\n  source = data.archive_file.{name}.output_path\n}}\n"
+        );
+    }
+    s
+}
 
 pub fn files(e: &Export) -> Vec<CodeFile> {
     let mut out = vec![CodeFile { path: "terraform/providers.tf".into(), content: providers(e) }];
@@ -18,14 +48,40 @@ pub fn files(e: &Export) -> Vec<CodeFile> {
         out.push(CodeFile { path: "terraform/variables.tf".into(), content: variables(e) });
         out.push(CodeFile { path: "terraform/terraform.tfvars.example".into(), content: example(e) });
     }
-    out.push(CodeFile { path: "terraform/imports.tf".into(), content: imports(e) });
+    if e.writes_imports() {
+        out.push(CodeFile { path: "terraform/imports.tf".into(), content: imports(e) });
+    }
+    if !packaged(e).is_empty() {
+        out.push(CodeFile { path: "terraform/code.tf".into(), content: code(e) });
+        // The zips Terraform makes of each function's folder are built again from it: not code to keep.
+        out.push(CodeFile { path: "terraform/.gitignore".into(), content: ".build/\n".into() });
+    }
     for group in e.groups() {
         let members: Vec<usize> = e.in_terraform().into_iter().filter(|&i| e.resources[i].group == group).collect();
         if !members.is_empty() {
             out.push(CodeFile { path: format!("terraform/{group}.tf"), content: resources(e, &group, &members) });
         }
     }
+    if !e.outputs.is_empty() {
+        out.push(CodeFile { path: "terraform/outputs.tf".into(), content: outputs(e) });
+    }
     out
+}
+
+fn outputs(e: &Export) -> String {
+    let blocks: Vec<String> = e
+        .outputs
+        .iter()
+        .map(|o| {
+            format!(
+                "output {} {{\n  description = {}\n  value       = {}\n}}\n",
+                quote(&o.tf_name),
+                quote(&o.description),
+                reference(e, &o.value)
+            )
+        })
+        .collect();
+    blocks.join("\n")
 }
 
 /// The inputs of resources written as Terraform.
@@ -48,10 +104,19 @@ fn provider_of(e: &Export, i: usize) -> Option<String> {
 }
 
 fn providers(e: &Export) -> String {
+    let packages = !packaged(e).is_empty();
+    let more = if packages {
+        format!("    aws = {{\n      source  = \"hashicorp/aws\"\n      version = \"{AWS_PROVIDER_VERSION}\"\n    }}\n    archive = {{\n      source  = \"hashicorp/archive\"\n      version = \"{ARCHIVE_PROVIDER_VERSION}\"\n    }}\n")
+    } else {
+        String::new()
+    };
     let mut s = format!(
-        "terraform {{\n  required_version = \">= 1.5.0\"\n\n  required_providers {{\n    awscc = {{\n      source  = \"hashicorp/awscc\"\n      version = \"{PROVIDER_VERSION}\"\n    }}\n  }}\n}}\n\nprovider \"awscc\" {{\n  region = {}\n}}\n",
+        "terraform {{\n  required_version = \">= 1.5.0\"\n\n  required_providers {{\n    awscc = {{\n      source  = \"hashicorp/awscc\"\n      version = \"{PROVIDER_VERSION}\"\n    }}\n{more}  }}\n}}\n\nprovider \"awscc\" {{\n  region = {}\n}}\n",
         quote(&e.default_region)
     );
+    if packages {
+        let _ = write!(s, "\nprovider \"aws\" {{\n  region = {}\n}}\n", quote(&e.default_region));
+    }
     for r in regions(e) {
         let _ = write!(s, "\nprovider \"awscc\" {{\n  alias  = {}\n  region = {}\n}}\n", quote(&alias(&r)), quote(&r));
     }
@@ -97,8 +162,7 @@ fn imports(e: &Export) -> String {
 }
 
 fn resources(e: &Export, group: &str, members: &[usize]) -> String {
-    let account = e.account.as_deref().map(|a| format!(" of account {a}")).unwrap_or_default();
-    let mut s = format!("# {group}: written by sprawlr on {} from the configuration{account}.\n", e.date);
+    let mut s = format!("# {group}: written by sprawlr{}{}.\n", e.written_on(), e.written_from());
     for &i in members {
         let r = &e.resources[i];
         let mut items = Vec::new();
@@ -107,7 +171,8 @@ fn resources(e: &Export, group: &str, members: &[usize]) -> String {
             items.push(Item::Blank);
         }
         for (k, v) in &r.properties {
-            items.push(Item::Attr(terraform_top_attribute(&r.type_name, k), expr(e, v, 1, false)));
+            let value = if json_in_awscc(&r.type_name, k) { format!("jsonencode({})", expr(e, v, 1, true)) } else { expr(e, v, 1, false) };
+            items.push(Item::Attr(terraform_top_attribute(&r.type_name, k), value));
         }
         if !r.ignore_changes.is_empty() {
             let names: Vec<String> = r.ignore_changes.iter().map(|p| terraform_top_attribute(&r.type_name, p)).collect();
@@ -181,6 +246,23 @@ fn expr(e: &Export, v: &Val, depth: usize, in_json: bool) -> String {
         Val::Str(s) => quote(s),
         Val::Input(i) => format!("var.{}", e.inputs[*i].variable),
         Val::Ref(r) => reference(e, r),
+        Val::Account(r) => format!("split(\":\", {})[4]", reference(e, r)),
+        Val::Region => quote(&e.default_region),
+        Val::Partition => quote(partition(&e.default_region)),
+        Val::Package(dir) => {
+            let name = packaged(e)
+                .into_iter()
+                .find(|(_, d)| d == dir)
+                .map(|(i, _)| e.resources[i].tf_name.clone())
+                .expect("a Package value is always the Code of a function written as Terraform");
+            format!("{{\n{pad}  s3_bucket = aws_s3_object.{name}.bucket\n{pad}  s3_key    = aws_s3_object.{name}.key\n{pad}}}")
+        }
+        Val::Join(parts) => interpolated(parts.iter().map(|p| match p {
+            Val::Str(s) => (false, s.clone()),
+            Val::Region => (false, e.default_region.clone()),
+            Val::Partition => (false, partition(&e.default_region).to_string()),
+            other => (true, expr(e, other, depth, in_json)),
+        })),
         Val::List(items) if items.is_empty() => "[]".into(),
         Val::List(items) if items.iter().all(|x| !matches!(x, Val::List(_) | Val::Obj(..))) => {
             format!("[{}]", items.iter().map(|x| expr(e, x, depth, in_json)).collect::<Vec<_>>().join(", "))
@@ -221,6 +303,21 @@ fn reference(e: &Export, r: &Reference) -> String {
     let attr =
         if prop == "Id" && r.literal == target.identifier { "id".to_string() } else { terraform_top_attribute(&target.type_name, prop) };
     format!("{}.{attr}", e.tf_address(r.target))
+}
+
+/// A Terraform string with references interpolated: `"${awscc_s3_bucket.uploads.arn}/*"`.
+fn interpolated(parts: impl Iterator<Item = (bool, String)>) -> String {
+    let mut out = String::from("\"");
+    for (is_expr, text) in parts {
+        if is_expr {
+            let _ = write!(out, "${{{text}}}");
+        } else {
+            let q = quote(&text);
+            out.push_str(&q[1..q.len() - 1]);
+        }
+    }
+    out.push('"');
+    out
 }
 
 /// A Terraform string: escapes, and `${` / `%{` kept literal.
@@ -378,6 +475,38 @@ resource "awscc_sqs_queue" "orders" {
         assert!(files(&e).iter().all(|f| f.path != "terraform/variables.tf"), "only the CloudFormation resource had inputs");
         let tf = file(&e, "terraform/billing.tf");
         assert!(!tf.contains("awscc_lambda_function") && tf.contains("awscc_sqs_queue"), "{tf}");
+    }
+
+    #[test]
+    fn a_table_read_from_the_account_writes_its_key_as_the_json_string_awscc_takes() {
+        let n =
+            crate::plan::tests::node("arn:aws:dynamodb:us-east-1:111122223333:table/orders", NodeKind::DynamoTable, "orders", "billing");
+        let configs = vec![ResourceConfig {
+            node: n.id.clone(),
+            type_name: "AWS::DynamoDB::Table".into(),
+            identifier: "orders".into(),
+            properties: json!({ "TableName": "orders", "BillingMode": "PAY_PER_REQUEST",
+                "KeySchema": [{ "AttributeName": "id", "KeyType": "HASH" }],
+                "AttributeDefinitions": [{ "AttributeName": "id", "AttributeType": "S" }] }),
+        }];
+        let key = json!({ "type": "object", "properties": { "AttributeName": {"type": "string"}, "KeyType": {"type": "string"} } });
+        let mut schemas = crate::plan::tests::schemas();
+        schemas.insert(
+            "AWS::DynamoDB::Table".into(),
+            json!({
+                "typeName": "AWS::DynamoDB::Table",
+                "definitions": { "KeySchema": key },
+                "properties": { "Arn": {"type": "string"}, "TableName": {"type": "string"}, "BillingMode": {"type": "string"},
+                    "KeySchema": {"type": "array", "items": {"$ref": "#/definitions/KeySchema"}},
+                    "AttributeDefinitions": {"type": "array"} },
+                "readOnlyProperties": ["/properties/Arn"],
+                "primaryIdentifier": ["/properties/TableName"]
+            }),
+        );
+        let read = ConfigRead { configs, schemas, not_read: vec![] };
+        let e = plan(&Scope::App("billing".into()), &[n], Selection::default(), read, "2026-11-27");
+        let tf = file(&e, "terraform/billing.tf");
+        assert!(tf.contains("key_schema = jsonencode([\n    {\n      \"AttributeName\" = \"id\""), "{tf}");
     }
 
     #[test]

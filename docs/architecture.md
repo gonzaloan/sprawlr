@@ -20,12 +20,14 @@ flowchart LR
     docs["sprawlr-docs\nMarkdown + Mermaid"]
   end
   iac["sprawlr-iac\nTerraform + CloudFormation"]
+  wasm["sprawlr-wasm\nthe design generator in the browser"]
   cli --> app
   desk --> app
   mcp --> app
   app --> dom
   app --> iac
   iac --> dom
+  wasm --> iac
   aws -. implements .-> app
   fs -. implements .-> app
   demo -. implements .-> app
@@ -46,6 +48,7 @@ Arrows point inwards. Each crate may depend only on what is listed:
 | `sprawlr-docs` | adapter (presentation) | `sprawlr-domain` | I/O |
 | `sprawlr-aws` | adapter (driven) | `sprawlr-app`, `sprawlr-iac`, `sprawlr-domain`, AWS SDKs | `sprawlr-fs`, drivers |
 | `sprawlr-fs` | adapter (driven) | `sprawlr-app`, `sprawlr-docs`, `sprawlr-iac`, `sprawlr-domain` | AWS SDKs |
+| `sprawlr-wasm` | driver (the web demo's design generator, compiled to WebAssembly) | `sprawlr-iac`, `serde`, `serde_json` | `sprawlr-app`, I/O, wasm-bindgen (three plain exports, JSON in and out) |
 | `sprawlr-cli`, `sprawlr-mcp`, `app/src-tauri` | drivers | everything above | business rules (they wire, parse and print) |
 
 Cargo enforces most of this: a crate cannot use what it does not list. Reviews enforce the rest (no rules in drivers, no I/O in the domain).
@@ -72,6 +75,7 @@ Defined in `crates/sprawlr-app/src/ports.rs`.
 - `refresh_health`: same, from a snapshot, without rediscovering the structure. `RefreshOptions` says whether error logs are read again.
 - Both tell what changed against the previous full scan in the store (for a refresh, the scan before the one it refreshes) and keep full scans in the history.
 - `export_code` (`export.rs`): picks the resources of the account or an app, reads their configuration through `ConfigSource`, and has `sprawlr-iac` plan and write Terraform (awscc provider), CloudFormation and a README. Values that could be secrets become inputs. Drivers add the documentation and write the folder.
+- `design_code` (`export.rs`): checks a drawn design (`sprawlr_iac::design::check`) and has `sprawlr-iac` plan and write the code it implies. No port: nothing exists yet to read. Drivers write the folder (`sprawlr design`, the Tauri commands `design_code` and `save_design_code`).
 - `refresh_in_background`: health only (never discovery or logs) for the stored scan, then at most one notification for what got worse, once a day per item.
 
 `queries` answers questions about a snapshot as plain data (status, apps, flows, a resource with its connections and evidence, blast radius, failures, recommendations, cleanup, search). The MCP server is a thin driver over it, and other drivers can reuse it.
@@ -102,7 +106,9 @@ Documentation is rendered by `sprawlr_docs::render(&Snapshot)` and written by `s
 app/src/
   domain/      pure view logic over a snapshot (no React, no I/O), unit tested with vitest
   platform/    the Backend port and its adapters: tauri.ts (desktop), web.ts (browser demo)
-  features/    one folder per feature: map, architecture, flows, details, briefing, cleanup, docs, export, navigation, scan, tray, changes
+  features/    one folder per feature: canvas (the diagram, its layout and the flow steps), shell (top bar, rail, menus),
+               details, apps, briefing, cleanup, export, design (draw a service, see its code), navigation (Find),
+               scan, tray, changes
   ui/          small shared components (Spark, Dot)
   demo/        the bundled fictional account and freshen(), which keeps its read looking recent
   app/         the shell that composes features

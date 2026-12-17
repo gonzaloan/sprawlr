@@ -56,7 +56,7 @@ impl B {
 
     fn edge(&mut self, from: &str, to: &str, kind: EdgeKind, ev: &[(EvidenceKind, &str)]) {
         for (k, source) in ev {
-            let e = Evidence { kind: *k, source: source.to_string(), detail: None, seen_at: "2026-11-24T12:00:00Z".parse().unwrap() };
+            let e = Evidence { kind: *k, source: source.to_string(), detail: None, seen_at: READ_AT.parse().unwrap() };
             assert!(self.g.add_evidence(&from.into(), &to.into(), kind, e), "demo edge {from} -> {to}");
         }
     }
@@ -93,6 +93,9 @@ fn metric(key: &str, label: &str, unit: &str, stat: &str, values: Vec<Option<f64
         "alert": alert,
     })
 }
+
+/// When the demo account was read: its evidence and its error logs carry this time.
+pub const READ_AT: &str = "2026-11-24T12:00:00Z";
 
 pub fn demo_graph() -> ArchGraph {
     use EdgeKind::*;
@@ -183,7 +186,7 @@ pub fn demo_graph() -> ArchGraph {
         "checkout-orders-db",
         &prod_vpc,
         &ck,
-        json!({"engine": "aurora-postgresql", "multi_az": true, "encrypted": true, "security_groups": [sg("sg-db")]}),
+        json!({"engine": "aurora-postgresql", "multi_az": true, "encrypted": true, "security_groups": [sg("sg-db")], "subnet_group": "checkout-db", "subnets": ["prod-private-a", "prod-private-b"]}),
         Warning,
     );
     b.node(
@@ -295,8 +298,24 @@ pub fn demo_graph() -> ArchGraph {
     let sindexer = arn("lambda", "function:search-indexer");
     let domain = arn("es", "domain/search-products");
     b.node(&sapi, ApiGateway, "search-public-api", &region, &[], json!({"endpoint_type": "REGIONAL", "authorizer": "none"}), Ok);
-    b.node(&squery, LambdaFunction, "search-query-handler", &prod_vpc, &[], json!({"runtime": "java21", "memory_mb": 1024}), Ok);
-    b.node(&sindexer, LambdaFunction, "search-indexer", &prod_vpc, &[], json!({"runtime": "java21", "memory_mb": 2048}), Ok);
+    b.node(
+        &squery,
+        LambdaFunction,
+        "search-query-handler",
+        &prod_vpc,
+        &[],
+        json!({"runtime": "java21", "memory_mb": 1024, "subnets": ["prod-private-a", "prod-private-b"]}),
+        Ok,
+    );
+    b.node(
+        &sindexer,
+        LambdaFunction,
+        "search-indexer",
+        &prod_vpc,
+        &[],
+        json!({"runtime": "java21", "memory_mb": 2048, "subnets": ["prod-private-a", "prod-private-b"]}),
+        Ok,
+    );
     b.node(
         &domain,
         Other("AWS::OpenSearchService::Domain".into()),
@@ -381,7 +400,7 @@ pub fn demo_graph() -> ArchGraph {
         kind: Declared,
         source: "sqs:redrive_policy".into(),
         detail: Some("dead-letter queue".into()),
-        seen_at: "2026-11-24T12:00:00Z".parse().unwrap(),
+        seen_at: READ_AT.parse().unwrap(),
     };
     b.g.add_evidence(&jobs.as_str().into(), &arn("sqs", "reports-jobs-dlq").as_str().into(), Publishes, redrive);
 
@@ -475,7 +494,7 @@ pub fn demo_graph() -> ArchGraph {
         &db,
         vec![
             metric("cpu", "CPU", "%", "Average", daily(62.0, 18.0), None),
-            metric("connections", "Connections", "count", "Average", daily(140.0, 40.0), None),
+            metric("connections", "Database connections", "count", "Average", daily(140.0, 40.0), None),
         ],
     );
     b.alarm(&db, "orders-db-freeable-memory", "OK", "FreeableMemory", "Threshold not crossed");
@@ -542,6 +561,7 @@ pub fn demo_graph() -> ArchGraph {
         &renderer,
         vec![
             metric("invocations", "Invocations", "count", "Sum", daily(30.0, 20.0), None),
+            metric("errors", "Errors", "count", "Sum", bursts(&[]), None),
             metric("duration_p95", "Duration p95", "ms", "p95", daily(2400.0, 300.0), None),
         ],
     );
@@ -595,6 +615,7 @@ pub fn demo_graph() -> ArchGraph {
         &sindexer,
         vec![
             metric("invocations", "Invocations", "count", "Sum", daily(900.0, 400.0), None),
+            metric("errors", "Errors", "count", "Sum", bursts(&[]), None),
             metric("duration_p95", "Duration p95", "ms", "p95", daily(640.0, 90.0), None),
         ],
     );

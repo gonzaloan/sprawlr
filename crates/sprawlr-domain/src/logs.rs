@@ -169,7 +169,7 @@ pub fn fingerprint(raw: &str) -> String {
         })
         .into_owned();
     s = m.hex.replace_all(&s, |c: &regex::Captures| if c[0].len() >= 8 { "<id>".to_string() } else { c[0].to_string() }).into_owned();
-    s = m.number.replace_all(&s, "<n>").into_owned();
+    s = m.number.replace_all(&s, "N").into_owned();
     s = m.space.replace_all(s.trim(), " ").into_owned();
     if s.chars().count() > MAX_LEN {
         s = s.chars().take(MAX_LEN - 1).collect::<String>() + "…";
@@ -212,7 +212,7 @@ mod tests {
     fn lambda_python_lines_lose_time_and_request_id() {
         let a = fingerprint("2026-11-24T13:05:12.123Z\t7f1c2a9e-1b2c-4d5e-8f90-a1b2c3d4e5f6\t[ERROR] KeyError: 'customer_id'\nTraceback (most recent call last):\n  File \"/var/task/app.py\", line 41");
         assert_eq!(a, "KeyError: 'customer_id'");
-        assert_eq!(fingerprint("ERROR: payment declined for order 42"), "payment declined for order <n>");
+        assert_eq!(fingerprint("ERROR: payment declined for order 42"), "payment declined for order N");
         assert_eq!(fingerprint("Error: ENOTFOUND db.internal"), "ENOTFOUND db.internal", "a level word followed by the message");
     }
 
@@ -221,7 +221,7 @@ mod tests {
         let a = fingerprint("Timeout calling https://api.stripe.com/v1/charges?key=sk_live_abc after 3012 ms (req 9f8e7d6c5b4a)");
         let b = fingerprint("Timeout calling https://api.stripe.com/v1/charges?key=sk_live_xyz after 2950 ms (req 1a2b3c4d5e6f)");
         assert_eq!(a, b);
-        assert_eq!(a, "Timeout calling https://api.stripe.com/v1/charges?<query> after <n> ms (req <id>)");
+        assert_eq!(a, "Timeout calling https://api.stripe.com/v1/charges?<query> after N ms (req <id>)");
     }
 
     #[test]
@@ -238,11 +238,8 @@ mod tests {
         let s = fingerprint(
             r#"{"level":"error","errorType":"ConditionalCheckFailedException","errorMessage":"invoice 88412 already exists","requestId":"x"}"#,
         );
-        assert_eq!(s, "ConditionalCheckFailedException: invoice <n> already exists");
-        assert_eq!(
-            fingerprint(r#"{"level":"error","msg":"pool exhausted (max 20) on i-0abc12345def"}"#),
-            "pool exhausted (max <n>) on <id>"
-        );
+        assert_eq!(s, "ConditionalCheckFailedException: invoice N already exists");
+        assert_eq!(fingerprint(r#"{"level":"error","msg":"pool exhausted (max 20) on i-0abc12345def"}"#), "pool exhausted (max N) on <id>");
     }
 
     #[test]
@@ -250,7 +247,7 @@ mod tests {
         let s = fingerprint(
             "Traceback (most recent call last):\n  File \"x.py\", line 3, in <module>\nValueError: amount must be positive, got -12",
         );
-        assert_eq!(s, "ValueError: amount must be positive, got -<n>");
+        assert_eq!(s, "ValueError: amount must be positive, got -N");
     }
 
     #[test]
@@ -262,7 +259,7 @@ mod tests {
         ];
         let (total, p) = group(rows);
         assert_eq!(total, 9.0);
-        assert_eq!(p[0].message, "Task timed out after <n> seconds");
+        assert_eq!(p[0].message, "Task timed out after N seconds");
         assert_eq!(p[0].count, 7.0);
         assert_eq!(p[0].last_seen.as_deref(), Some("2026-11-24 12:00:00.000"));
         assert_eq!(p[1].message, "KeyError: 'sku'");

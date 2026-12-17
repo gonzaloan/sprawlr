@@ -8,8 +8,8 @@ describe("exporting as code", () => {
     expect(exportScopeOf({ kind: "overview" })).toEqual({ app: null, title: "the whole account" });
     expect(exportScopeOf({ kind: "app", name: "checkout" })).toEqual({ app: "checkout", title: "checkout" });
     expect(exportScopeOf({ kind: "flow", id: "f" })).toBeNull();
-    expect(exportScopeOf({ kind: "resource", id: "r" })).toBeNull();
     expect(exportScopeOf({ kind: "cleanup" })).toBeNull();
+    expect(exportScopeOf({ kind: "design" })).toBeNull();
   });
 
   it("says what a check that the code matches the account looks like", () => {

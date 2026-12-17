@@ -8,7 +8,9 @@ A spec comes before building anything that adds a screen, a port, a background p
 | [0002 Ask sprawlr from an agent (MCP server)](0002-mcp-server.md) | Built |
 | [0003 What changed since the last scan](0003-what-changed.md) | Built |
 | [0004 Open a resource and know what it is, who uses it and what it may do](0004-resource-panel.md) | Built |
-| [0005 See the account the way an AWS architecture diagram draws it](0005-architecture-view.md) | Built |
+| [0005 See the account the way an AWS architecture diagram draws it](0005-architecture-view.md) | Superseded by 0007 |
 | [0006 Turn the account or an app into code you can check](0006-export-as-code.md) | Built |
+| [0007 Read the account like an AWS architecture diagram](0007-one-canvas.md) | Built |
+| [0008 Draw a service and get the code to deploy it](0008-design-to-code.md) | Built |
 
 Start from [template.md](template.md). Keep it short: a reader should finish it in five minutes.

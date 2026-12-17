@@ -1,6 +1,7 @@
 //! Findings (things worth a human look) and presentation helpers shared by docs, CLI and app.
 
-use crate::{ArchGraph, EdgeKind, Environment, Health, Layer, Node, NodeId, NodeKind};
+use crate::{ArchGraph, EdgeKind, Environment, Health, Node, NodeId, NodeKind};
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -160,8 +161,39 @@ fn attr<'a>(n: &'a Node, key: &str) -> Option<&'a serde_json::Value> {
     n.attrs.get(key)
 }
 
-/// Everything the tool flags for review, most severe first.
-pub fn findings(g: &ArchGraph) -> Vec<Finding> {
+/// Lambda runtimes AWS has deprecated, with the day it stopped patching them and what to move to.
+/// From the "Deprecated runtimes" table of AWS's Lambda runtimes page; only dates that page states.
+const DEPRECATED_RUNTIMES: &[(&str, &str, &str)] = &[
+    ("python2.7", "2021-07-15", "python3.13 or later"),
+    ("python3.6", "2022-07-18", "python3.13 or later"),
+    ("python3.7", "2023-12-04", "python3.13 or later"),
+    ("python3.8", "2024-10-14", "python3.13 or later"),
+    ("python3.9", "2025-12-15", "python3.13 or later"),
+    ("nodejs10.x", "2021-07-30", "nodejs22.x or later"),
+    ("nodejs12.x", "2023-03-31", "nodejs22.x or later"),
+    ("nodejs14.x", "2023-12-04", "nodejs22.x or later"),
+    ("nodejs16.x", "2024-06-12", "nodejs22.x or later"),
+    ("nodejs18.x", "2025-09-01", "nodejs22.x or later"),
+    ("go1.x", "2023-12-31", "provided.al2023"),
+    ("provided", "2023-12-31", "provided.al2023"),
+    ("java8", "2024-01-08", "java21"),
+    ("dotnetcore3.1", "2023-04-03", "dotnet8"),
+    ("dotnet6", "2024-12-20", "dotnet8"),
+    ("ruby2.7", "2023-12-07", "ruby3.3 or later"),
+];
+
+/// The finding for a Lambda function whose runtime AWS had stopped patching by `taken_at`: judged
+/// on the day of the scan, so the same snapshot says the same thing whenever it is read.
+fn deprecated_runtime(n: &Node, taken_at: DateTime<Utc>) -> Option<String> {
+    let runtime = attr(n, "runtime")?.as_str()?;
+    let (_, day, target) = DEPRECATED_RUNTIMES.iter().find(|(r, _, _)| *r == runtime)?;
+    let day = NaiveDate::parse_from_str(day, "%Y-%m-%d").ok()?;
+    (taken_at.date_naive() >= day)
+        .then(|| format!("{runtime} stopped getting security patches on {}. Move it to {target}.", day.format("%B %-d, %Y")))
+}
+
+/// Everything the tool flags for review, most severe first, as of `taken_at` (when the account was read).
+pub fn findings(g: &ArchGraph, taken_at: DateTime<Utc>) -> Vec<Finding> {
     let mut out = Vec::new();
     let mut push = |n: &Node, rule: &str, severity: Severity, title: &str, detail: String| {
         out.push(Finding { node: n.id.clone(), rule: rule.into(), severity, title: title.into(), detail })
@@ -232,6 +264,11 @@ pub fn findings(g: &ArchGraph) -> Vec<Finding> {
                 "Encryption can only be enabled by restoring a snapshot into an encrypted copy.".into(),
             );
         }
+        if n.kind == NodeKind::LambdaFunction {
+            if let Some(detail) = deprecated_runtime(n, taken_at) {
+                push(n, "deprecated_runtime", Severity::Medium, "Runtime no longer supported", detail);
+            }
+        }
         // Telemetry: metric series flagged while reading CloudWatch (errors, 5xx, throttles, backlog).
         for m in attr(n, "metrics").and_then(|v| v.as_array()).into_iter().flatten() {
             if let Some(alert) = m.get("alert").and_then(|a| a.as_str()) {
@@ -249,9 +286,6 @@ pub fn findings(g: &ArchGraph) -> Vec<Finding> {
     let mut extra: std::collections::BTreeMap<&NodeId, Vec<String>> = std::collections::BTreeMap::new();
 
     for (from, to, e) in g.edges() {
-        if from.kind == NodeKind::Internet && !matches!(to.layer(), Layer::Network | Layer::Scope) {
-            push(to, "internet_entry", Severity::Low, "Reachable from the internet", format!("Public entry point ({}).", verb(e.kind)));
-        }
         if e.kind == EdgeKind::NetworkReachable || e.kind == EdgeKind::AssumesRole || !e.is_permission_only() {
             continue;
         }
@@ -328,6 +362,39 @@ pub fn findings(g: &ArchGraph) -> Vec<Finding> {
                 format!("Its role can {verbs} {what} (policy {policy}, resource `{pattern}`). Limit it to the resources it uses."),
             );
         }
+    }
+    // A role that may do anything: whoever can take it on owns the account. Unused, it is a door
+    // left open, not a saving.
+    for n in g.nodes().filter(|n| n.kind == NodeKind::IamRole) {
+        let everything = attr(n, "access").and_then(|v| v.as_array()).into_iter().flatten().any(|a| {
+            a.get("service").and_then(|v| v.as_str()) == Some("*")
+                && a.get("everything").and_then(|v| v.as_bool()) == Some(true)
+                && a.get("levels").and_then(|v| v.as_array()).is_some_and(|l| l.iter().any(|x| x == "full"))
+        });
+        if !everything {
+            continue;
+        }
+        let policies: Vec<String> = ["aws_managed_policies", "policies"]
+            .iter()
+            .filter_map(|k| attr(n, k).and_then(|v| v.as_array()))
+            .flatten()
+            .filter_map(|p| p.as_str().map(String::from).or_else(|| p.get("name").and_then(|x| x.as_str()).map(String::from)))
+            .collect();
+        let trust: Vec<crate::iam::Principal> = attr(n, "trust").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
+        let who: Vec<String> = trust.iter().map(|p| crate::iam::principal_words(p, n.account.as_deref().unwrap_or_default())).collect();
+        let unused = attr(n, "last_used_days").and_then(|v| v.as_f64()).filter(|d| *d >= 90.0);
+        push(
+            n,
+            "full_access_role",
+            Severity::High,
+            "Role with full access to everything",
+            format!(
+                "{} lets it do anything in the account{}{}. Delete it if nothing needs it; otherwise limit it to what its job does.",
+                if policies.is_empty() { "Its policy".to_string() } else { policies.join(", ") },
+                if who.is_empty() { String::new() } else { format!(", and {} can take it on", who.join(" and ")) },
+                unused.map(|d| format!("; nothing has used it in {d:.0} days")).unwrap_or_default()
+            ),
+        );
     }
     out.sort_by(|a, b| a.severity.cmp(&b.severity).then(a.node.cmp(&b.node)));
     out
@@ -419,13 +486,124 @@ mod tests {
     }
 
     #[test]
+    fn a_role_that_may_do_anything_is_a_risk_to_act_on_even_unused() {
+        // ci-deploy-2023 has AdministratorAccess, GitHub Actions can take it on, and nothing has
+        // used it in 410 days: a door left open, not a saving.
+        let mut g = demo_graph();
+        infer(&mut g);
+        let all: Vec<Finding> = findings(&g, scanned_on("2026-11-24")).into_iter().filter(|f| f.rule == "full_access_role").collect();
+        // reports-worker-role has every DynamoDB action on every table: broad, said apart, but not everything.
+        assert_eq!(all.len(), 1, "{all:?}");
+        let f = all.into_iter().next().unwrap();
+        assert_eq!(f.severity, Severity::High);
+        assert!(f.title.contains("full access"), "{}", f.title);
+        assert!(
+            f.detail.contains("AdministratorAccess") && f.detail.contains("GitHub Actions") && f.detail.contains("410 days"),
+            "{}",
+            f.detail
+        );
+    }
+
+    #[test]
+    fn who_can_take_on_a_full_access_role_is_said_in_words() {
+        // Anyone, a deleted principal and another account's role, as a person reads them.
+        let mut g = demo_graph();
+        infer(&mut g);
+        let role = g.nodes().find(|n| n.name == "ci-deploy-2023").unwrap().id.clone();
+        g.node_mut(&role).unwrap().attrs["trust"] = serde_json::json!([
+            {"kind": "anyone", "id": "*"},
+            {"kind": "deleted", "id": "AROAEXAMPLEUNIQUEID"},
+            {"kind": "role", "id": "arn:aws:iam::444455556666:role/deployer"}
+        ]);
+        let f = findings(&g, scanned_on("2026-11-24")).into_iter().find(|f| f.rule == "full_access_role").unwrap();
+        assert!(f.detail.contains("anyone with AWS credentials"), "{}", f.detail);
+        assert!(f.detail.contains("a role or user that no longer exists"), "{}", f.detail);
+        assert!(f.detail.contains("role deployer in account 444455556666"), "{}", f.detail);
+        assert!(!f.detail.contains("AROAEXAMPLEUNIQUEID") && !f.detail.contains(" * "), "{}", f.detail);
+    }
+
+    fn scanned_on(day: &str) -> chrono::DateTime<chrono::Utc> {
+        format!("{day}T12:00:00Z").parse().unwrap()
+    }
+
+    fn lambda_on(runtime: &str) -> ArchGraph {
+        let mut g = ArchGraph::new();
+        let mut n = Node::new("arn:aws:lambda:us-east-1:111122223333:function:job", NodeKind::LambdaFunction, "job");
+        n.attrs = serde_json::json!({ "runtime": runtime });
+        g.upsert_node(n);
+        g
+    }
+
+    fn runtime_findings(g: &ArchGraph, day: &str) -> Vec<Finding> {
+        findings(g, scanned_on(day)).into_iter().filter(|f| f.rule == "deprecated_runtime").collect()
+    }
+
+    #[test]
+    fn a_lambda_on_a_runtime_aws_no_longer_patches_is_to_plan_for() {
+        // legacy-export-job runs python3.9, which AWS deprecated on 15 December 2025.
+        let mut g = demo_graph();
+        infer(&mut g);
+        let all = runtime_findings(&g, "2026-11-24");
+        assert_eq!(all.len(), 1, "{all:?}");
+        let f = &all[0];
+        assert!(f.node.0.ends_with("function:legacy-export-job"), "{f:?}");
+        assert_eq!(f.severity, Severity::Medium);
+        assert_eq!(f.title, "Runtime no longer supported");
+        assert_eq!(f.detail, "python3.9 stopped getting security patches on December 15, 2025. Move it to python3.13 or later.");
+    }
+
+    #[test]
+    fn a_runtime_is_judged_on_the_day_of_the_scan_not_today() {
+        // The day before AWS deprecates it, it is still supported.
+        assert!(runtime_findings(&lambda_on("python3.9"), "2025-12-14").is_empty());
+        assert_eq!(runtime_findings(&lambda_on("python3.9"), "2025-12-15").len(), 1);
+    }
+
+    #[test]
+    fn each_deprecated_family_points_to_a_supported_runtime() {
+        let after = "2026-11-24";
+        for (runtime, target) in [
+            ("nodejs18.x", "nodejs22.x or later"),
+            ("go1.x", "provided.al2023"),
+            ("java8", "java21"),
+            ("dotnet6", "dotnet8"),
+            ("ruby2.7", "ruby3.3 or later"),
+        ] {
+            let f = runtime_findings(&lambda_on(runtime), after);
+            assert_eq!(f.len(), 1, "{runtime}");
+            assert!(f[0].detail.starts_with(runtime) && f[0].detail.ends_with(&format!("Move it to {target}.")), "{}", f[0].detail);
+        }
+    }
+
+    #[test]
+    fn supported_or_unknown_runtimes_are_not_findings() {
+        // Supported ones, a container image (no runtime) and one sprawlr has no date for.
+        for runtime in ["python3.13", "nodejs22.x", "java21", "provided.al2023", "java8.al2", "made-up1.0"] {
+            assert!(runtime_findings(&lambda_on(runtime), "2026-11-24").is_empty(), "{runtime}");
+        }
+        let mut g = demo_graph();
+        infer(&mut g);
+        let flagged: Vec<String> = runtime_findings(&g, "2026-11-24").into_iter().map(|f| f.node.0).collect();
+        assert!(flagged.iter().all(|id| id.ends_with("legacy-export-job")), "{flagged:?}");
+    }
+
+    #[test]
     fn demo_findings_cover_every_rule() {
         let mut g = demo_graph();
         infer(&mut g);
-        let rules: BTreeSet<String> = findings(&g).into_iter().map(|f| f.rule).collect();
-        for r in ["plaintext_secret", "alarm", "internet_entry", "cross_env_access", "unused_permission"] {
+        let rules: BTreeSet<String> = findings(&g, scanned_on("2026-11-24")).into_iter().map(|f| f.rule).collect();
+        for r in ["plaintext_secret", "alarm", "cross_env_access", "unused_permission", "deprecated_runtime"] {
             assert!(rules.contains(r), "missing {r}: {rules:?}");
         }
+    }
+
+    #[test]
+    fn a_front_door_open_to_the_internet_is_not_a_finding() {
+        // The diagram already draws the internet reaching CloudFront, a public API or a load balancer:
+        // that is their job, and saying it again buries what does need attention.
+        let mut g = demo_graph();
+        infer(&mut g);
+        assert!(findings(&g, scanned_on("2026-11-24")).iter().all(|f| f.rule != "internet_entry"));
     }
 
     #[test]

@@ -1,5 +1,5 @@
 {
-  "taken_at": "2026-11-28T23:10:16.969715Z",
+  "taken_at": "2026-11-24T12:00:00Z",
   "nodes": [
     {
       "id": "account:111122223333",
@@ -860,7 +860,7 @@
             {
               "count": 7.0,
               "last_seen": "2026-11-24 11:58:21.000",
-              "message": "pg: connection pool exhausted (max <n> connections), waited <n> ms"
+              "message": "pg: connection pool exhausted (max N connections), waited N ms"
             }
           ],
           "read_at": null,
@@ -1831,12 +1831,12 @@
             {
               "count": 19.0,
               "last_seen": "2026-11-24 11:52:03.120",
-              "message": "Timeout calling https://api.stripe.com/v1/invoices after <n> ms"
+              "message": "Timeout calling https://api.stripe.com/v1/invoices after N ms"
             },
             {
               "count": 5.0,
               "last_seen": "2026-11-24 11:49:55.310",
-              "message": "ConditionalCheckFailedException: invoice <n> already exists"
+              "message": "ConditionalCheckFailedException: invoice N already exists"
             },
             {
               "count": 2.0,
@@ -2054,6 +2054,41 @@
               30.0,
               24.8,
               20.0
+            ]
+          },
+          {
+            "alert": null,
+            "key": "errors",
+            "label": "Errors",
+            "stat": "Sum",
+            "summary": 0.0,
+            "summary_label": "last 24 h",
+            "unit": "count",
+            "values": [
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0
             ]
           },
           {
@@ -2383,6 +2418,41 @@
           },
           {
             "alert": null,
+            "key": "errors",
+            "label": "Errors",
+            "stat": "Sum",
+            "summary": 0.0,
+            "summary_label": "last 24 h",
+            "unit": "count",
+            "values": [
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0
+            ]
+          },
+          {
+            "alert": null,
             "key": "duration_p95",
             "label": "Duration p95",
             "stat": "p95",
@@ -2637,7 +2707,7 @@
           {
             "alert": null,
             "key": "connections",
-            "label": "Connections",
+            "label": "Database connections",
             "stat": "Average",
             "summary": 120.0,
             "summary_label": "latest",
@@ -3460,7 +3530,7 @@
           "kind": "permitted",
           "source": "iam:role/reports-worker-role",
           "detail": "reports-worker-inline: s3:PutObject",
-          "seen_at": "2026-11-28T23:10:16.950596Z"
+          "seen_at": "2026-12-15T18:33:51.136894Z"
         }
       ]
     },
@@ -3473,7 +3543,7 @@
           "kind": "permitted",
           "source": "iam:role/reports-worker-role",
           "detail": "reports-worker-inline: s3:GetObject",
-          "seen_at": "2026-11-28T23:10:16.950652Z"
+          "seen_at": "2026-12-15T18:33:51.136911Z"
         }
       ]
     },
@@ -3486,7 +3556,7 @@
           "kind": "permitted",
           "source": "iam:role/reports-worker-role",
           "detail": "reports-worker-inline: sqs:ReceiveMessage",
-          "seen_at": "2026-11-28T23:10:16.950676Z"
+          "seen_at": "2026-12-15T18:33:51.136920Z"
         }
       ]
     },
@@ -3544,7 +3614,7 @@
           "kind": "permitted",
           "source": "iam:role/checkout-api-task-role",
           "detail": "checkout-api-task-policy: events:PutEvents",
-          "seen_at": "2026-11-28T23:10:16.943978Z"
+          "seen_at": "2026-12-15T18:33:51.134199Z"
         }
       ]
     },
@@ -3601,7 +3671,7 @@
           "kind": "permitted",
           "source": "iam:role/checkout-api-task-role",
           "detail": "checkout-api-task-policy: secretsmanager:GetSecretValue",
-          "seen_at": "2026-11-28T23:10:16.944067Z"
+          "seen_at": "2026-12-15T18:33:51.134235Z"
         }
       ]
     },
@@ -3620,7 +3690,7 @@
           "kind": "permitted",
           "source": "iam:role/checkout-api-task-role",
           "detail": "checkout-api-task-policy: sns:Publish",
-          "seen_at": "2026-11-28T23:10:16.944099Z"
+          "seen_at": "2026-12-15T18:33:51.134245Z"
         }
       ]
     },
@@ -3728,7 +3798,7 @@
           "kind": "permitted",
           "source": "iam:role/billing-invoice-role",
           "detail": "billing-invoice-policy: sqs:ReceiveMessage",
-          "seen_at": "2026-11-28T23:10:16.947058Z"
+          "seen_at": "2026-12-15T18:33:51.135530Z"
         }
       ]
     },
@@ -3988,6 +4058,13 @@
   ],
   "findings": [
     {
+      "node": "arn:aws:iam::111122223333:role/ci-deploy-2023",
+      "rule": "full_access_role",
+      "severity": "high",
+      "title": "Role with full access to everything",
+      "detail": "AdministratorAccess lets it do anything in the account, and GitHub Actions can take it on; nothing has used it in 410 days. Delete it if nothing needs it; otherwise limit it to what its job does."
+    },
+    {
       "node": "arn:aws:lambda:us-east-1:111122223333:function:BillingStack-prod-InvoiceProcessor9F3A21-XK2",
       "rule": "plaintext_secret",
       "severity": "high",
@@ -4030,18 +4107,11 @@
       "detail": "26 errors in the last 24 hours."
     },
     {
-      "node": "arn:aws:apigateway:us-east-1::/restapis/a1b2c3search",
-      "rule": "internet_entry",
-      "severity": "low",
-      "title": "Reachable from the internet",
-      "detail": "Public entry point (routes to)."
-    },
-    {
-      "node": "arn:aws:cloudfront::111122223333:distribution/E2CHECKOUT",
-      "rule": "internet_entry",
-      "severity": "low",
-      "title": "Reachable from the internet",
-      "detail": "Public entry point (routes to)."
+      "node": "arn:aws:lambda:us-east-1:111122223333:function:legacy-export-job",
+      "rule": "deprecated_runtime",
+      "severity": "medium",
+      "title": "Runtime no longer supported",
+      "detail": "python3.9 stopped getting security patches on December 15, 2025. Move it to python3.13 or later."
     },
     {
       "node": "arn:aws:lambda:us-east-1:111122223333:function:BillingStack-prod-InvoiceProcessor9F3A21-XK2",
@@ -4086,6 +4156,8 @@
         "stages": 1,
         "runs_24h": 124799.99999999999,
         "errors_24h": 0.0,
+        "errors_at": [],
+        "unmeasured": [],
         "sync_depth": 2,
         "sync_latency_ms": 107.5,
         "slowest": "arn:aws:lambda:us-east-1:111122223333:function:search-query-handler",
@@ -4222,33 +4294,48 @@
         ],
         "stages": 3,
         "runs_24h": 43200.0,
-        "errors_24h": 45.0,
+        "errors_24h": 37.99939816207958,
+        "errors_at": [
+          {
+            "node": "arn:aws:elasticloadbalancing:us-east-1:111122223333:loadbalancer/app/checkout-alb/50dc6c495c0c9188",
+            "count": 12.0
+          },
+          {
+            "node": "arn:aws:ecs:us-east-1:111122223333:service/prod-cluster/checkout-api",
+            "count": 7.0
+          },
+          {
+            "node": "arn:aws:lambda:us-east-1:111122223333:function:BillingStack-prod-InvoiceProcessor9F3A21-XK2",
+            "count": 25.99939816207958
+          }
+        ],
+        "unmeasured": [],
         "sync_depth": 3,
         "sync_latency_ms": null,
         "slowest": null,
         "top_errors": [
           {
             "node": "arn:aws:lambda:us-east-1:111122223333:function:BillingStack-prod-InvoiceProcessor9F3A21-XK2",
-            "message": "Timeout calling https://api.stripe.com/v1/invoices after <n> ms",
-            "count": 19.0,
+            "message": "Timeout calling https://api.stripe.com/v1/invoices after N ms",
+            "count": 18.99956019536585,
             "last_seen": "2026-11-24 11:52:03.120"
           },
           {
             "node": "arn:aws:ecs:us-east-1:111122223333:service/prod-cluster/checkout-api",
-            "message": "pg: connection pool exhausted (max <n> connections), waited <n> ms",
+            "message": "pg: connection pool exhausted (max N connections), waited N ms",
             "count": 7.0,
             "last_seen": "2026-11-24 11:58:21.000"
           },
           {
             "node": "arn:aws:lambda:us-east-1:111122223333:function:BillingStack-prod-InvoiceProcessor9F3A21-XK2",
-            "message": "ConditionalCheckFailedException: invoice <n> already exists",
-            "count": 5.0,
+            "message": "ConditionalCheckFailedException: invoice N already exists",
+            "count": 4.999884261938381,
             "last_seen": "2026-11-24 11:49:55.310"
           },
           {
             "node": "arn:aws:lambda:us-east-1:111122223333:function:BillingStack-prod-InvoiceProcessor9F3A21-XK2",
             "message": "KeyError: 'customer_id'",
-            "count": 2.0,
+            "count": 1.9999537047753524,
             "last_seen": "2026-11-24 09:12:00.551"
           }
         ]
@@ -4303,6 +4390,10 @@
         "stages": 3,
         "runs_24h": 1080.0,
         "errors_24h": 0.0,
+        "errors_at": [],
+        "unmeasured": [
+          "arn:aws:ec2:us-east-1:111122223333:instance/i-0reports7a1"
+        ],
         "sync_depth": 0,
         "sync_latency_ms": null,
         "slowest": null,
@@ -4375,30 +4466,13 @@
         ],
         "stages": 1,
         "runs_24h": 1.0,
-        "errors_24h": 26.0,
+        "errors_24h": 0.0,
+        "errors_at": [],
+        "unmeasured": [],
         "sync_depth": 2,
         "sync_latency_ms": 8800.0,
         "slowest": "arn:aws:lambda:us-east-1:111122223333:function:BillingStack-prod-InvoiceProcessor9F3A21-XK2",
-        "top_errors": [
-          {
-            "node": "arn:aws:lambda:us-east-1:111122223333:function:BillingStack-prod-InvoiceProcessor9F3A21-XK2",
-            "message": "Timeout calling https://api.stripe.com/v1/invoices after <n> ms",
-            "count": 19.0,
-            "last_seen": "2026-11-24 11:52:03.120"
-          },
-          {
-            "node": "arn:aws:lambda:us-east-1:111122223333:function:BillingStack-prod-InvoiceProcessor9F3A21-XK2",
-            "message": "ConditionalCheckFailedException: invoice <n> already exists",
-            "count": 5.0,
-            "last_seen": "2026-11-24 11:49:55.310"
-          },
-          {
-            "node": "arn:aws:lambda:us-east-1:111122223333:function:BillingStack-prod-InvoiceProcessor9F3A21-XK2",
-            "message": "KeyError: 'customer_id'",
-            "count": 2.0,
-            "last_seen": "2026-11-24 09:12:00.551"
-          }
-        ]
+        "top_errors": []
       },
       {
         "id": "flow:arn:aws:ecs:us-east-1:111122223333:service/dev-cluster/checkout-api",
@@ -4424,6 +4498,10 @@
         "stages": 1,
         "runs_24h": null,
         "errors_24h": 0.0,
+        "errors_at": [],
+        "unmeasured": [
+          "arn:aws:ecs:us-east-1:111122223333:service/dev-cluster/checkout-api"
+        ],
         "sync_depth": 1,
         "sync_latency_ms": null,
         "slowest": null,
@@ -4453,6 +4531,10 @@
         "stages": 1,
         "runs_24h": null,
         "errors_24h": 0.0,
+        "errors_at": [],
+        "unmeasured": [
+          "arn:aws:lambda:us-east-1:111122223333:function:report-generator"
+        ],
         "sync_depth": 1,
         "sync_latency_ms": null,
         "slowest": null,
@@ -4528,8 +4610,20 @@
       {
         "kind": "error_origin",
         "priority": "high",
-        "title": "Errors start at InvoiceProcessor",
-        "detail": "26 errors in the last 24 hours, affecting “Web requests to checkout” and “MonthlyClose runs”; it calls InvoicesTable, api.stripe.com. Most common in its logs: “Timeout calling https://api.stripe.com/v1/invoices after <n> ms” (19 of 26 error lines).",
+        "title": "Errors start at checkout-api",
+        "detail": "Callers of “Web requests to checkout” see 12 errors a day, through checkout-alb's 5xx; 7 start at checkout-api, and sprawlr sees no cause for the other 5. Most common in checkout-api's logs: “pg: connection pool exhausted (max N connections), waited N ms” (7 of 7 error lines).",
+        "action": "Start with that message in its logs.",
+        "nodes": [
+          "arn:aws:ecs:us-east-1:111122223333:service/prod-cluster/checkout-api",
+          "arn:aws:elasticloadbalancing:us-east-1:111122223333:loadbalancer/app/checkout-alb/50dc6c495c0c9188"
+        ],
+        "flow": "flow:arn:aws:cloudfront::111122223333:distribution/E2CHECKOUT"
+      },
+      {
+        "kind": "error_origin",
+        "priority": "high",
+        "title": "In the background, errors start at InvoiceProcessor",
+        "detail": "26 errors a day in the background of “Web requests to checkout”, where nobody waits for them. Most common in InvoiceProcessor's logs: “Timeout calling https://api.stripe.com/v1/invoices after N ms” (19 of 26 error lines).",
         "action": "Start with that message: it is 73% of the error lines.",
         "nodes": [
           "arn:aws:lambda:us-east-1:111122223333:function:BillingStack-prod-InvoiceProcessor9F3A21-XK2"
@@ -4538,7 +4632,7 @@
       },
       {
         "kind": "bottleneck",
-        "priority": "high",
+        "priority": "medium",
         "title": "checkout-orders-db saturates first",
         "detail": "CPU peaked at 80%; it reaches its limit at 1.25× today's traffic. Everything that depends on it slows down or fails with it.",
         "action": "Add a reader for read traffic, move to a larger instance class, or put a cache in front of hot queries.",
@@ -4548,15 +4642,15 @@
         "flow": null
       },
       {
-        "kind": "shared_dependency",
+        "kind": "bottleneck",
         "priority": "medium",
-        "title": "InvoicesTable is on 2 flows",
-        "detail": "DynamoDB table sits on the path of Web requests to checkout, MonthlyClose runs. A slowdown or outage there is felt by all of them.",
-        "action": "Give it alarms on latency and errors, and check the flows degrade gracefully when it is slow.",
+        "title": "reports-worker saturates first",
+        "detail": "In “Files uploaded to reports-uploads”, CPU peaked at 68%; it reaches its limit at 1.47× today's traffic. The flow slows down or fails with it.",
+        "action": "Put it in an Auto Scaling group with target tracking on CPU, or move to a larger instance type.",
         "nodes": [
-          "arn:aws:dynamodb:us-east-1:111122223333:table/BillingStack-prod-InvoicesTable7D1E0A-1ABC"
+          "arn:aws:ec2:us-east-1:111122223333:instance/i-0reports7a1"
         ],
-        "flow": null
+        "flow": "flow:arn:aws:s3:::reports-uploads"
       },
       {
         "kind": "visibility_timeout",
@@ -4578,6 +4672,17 @@
         "action": "Add a redrive policy to a dead-letter queue and alarm on its depth.",
         "nodes": [
           "arn:aws:sqs:us-east-1:111122223333:checkout-order-events"
+        ],
+        "flow": null
+      },
+      {
+        "kind": "shared_dependency",
+        "priority": "low",
+        "title": "InvoicesTable is on 2 flows",
+        "detail": "DynamoDB table sits on the path of Web requests to checkout, MonthlyClose runs. A slowdown or outage there is felt by all of them.",
+        "action": "Give it alarms on latency and errors, and check the flows degrade gracefully when it is slow.",
+        "nodes": [
+          "arn:aws:dynamodb:us-east-1:111122223333:table/BillingStack-prod-InvoicesTable7D1E0A-1ABC"
         ],
         "flow": null
       },
@@ -4639,18 +4744,27 @@
   },
   "status": {
     "level": "act_now",
-    "headline": "2 to act on now, 3 to plan for",
+    "headline": "2 to act on now, 4 to plan for",
     "account": "111122223333",
     "counts": {
       "act_now": 2,
-      "plan_for_it": 3,
-      "good_to_know": 2
+      "plan_for_it": 4,
+      "good_to_know": 3
     },
     "items": [
       {
+        "key": "error_origin:arn:aws:ecs:us-east-1:111122223333:service/prod-cluster/checkout-api",
+        "priority": "high",
+        "title": "Errors start at checkout-api",
+        "open": {
+          "type": "flow",
+          "id": "flow:arn:aws:cloudfront::111122223333:distribution/E2CHECKOUT"
+        }
+      },
+      {
         "key": "error_origin:arn:aws:lambda:us-east-1:111122223333:function:BillingStack-prod-InvoiceProcessor9F3A21-XK2",
         "priority": "high",
-        "title": "Errors start at InvoiceProcessor",
+        "title": "In the background, errors start at InvoiceProcessor",
         "open": {
           "type": "flow",
           "id": "flow:arn:aws:cloudfront::111122223333:distribution/E2CHECKOUT"
@@ -4658,7 +4772,7 @@
       },
       {
         "key": "bottleneck:arn:aws:rds:us-east-1:111122223333:cluster:checkout-orders-db",
-        "priority": "high",
+        "priority": "medium",
         "title": "checkout-orders-db saturates first",
         "open": {
           "type": "node",
@@ -4666,12 +4780,12 @@
         }
       },
       {
-        "key": "shared_dependency:arn:aws:dynamodb:us-east-1:111122223333:table/BillingStack-prod-InvoicesTable7D1E0A-1ABC",
+        "key": "bottleneck:arn:aws:ec2:us-east-1:111122223333:instance/i-0reports7a1",
         "priority": "medium",
-        "title": "InvoicesTable is on 2 flows",
+        "title": "reports-worker saturates first",
         "open": {
-          "type": "node",
-          "id": "arn:aws:dynamodb:us-east-1:111122223333:table/BillingStack-prod-InvoicesTable7D1E0A-1ABC"
+          "type": "flow",
+          "id": "flow:arn:aws:s3:::reports-uploads"
         }
       },
       {
@@ -4690,6 +4804,15 @@
         "open": {
           "type": "node",
           "id": "arn:aws:sqs:us-east-1:111122223333:checkout-order-events"
+        }
+      },
+      {
+        "key": "shared_dependency:arn:aws:dynamodb:us-east-1:111122223333:table/BillingStack-prod-InvoicesTable7D1E0A-1ABC",
+        "priority": "low",
+        "title": "InvoicesTable is on 2 flows",
+        "open": {
+          "type": "node",
+          "id": "arn:aws:dynamodb:us-east-1:111122223333:table/BillingStack-prod-InvoicesTable7D1E0A-1ABC"
         }
       },
       {
@@ -4715,12 +4838,7 @@
       {
         "flow": "flow:arn:aws:cloudfront::111122223333:distribution/E2CHECKOUT",
         "name": "Web requests to checkout",
-        "errors": 45.0
-      },
-      {
-        "flow": "flow:arn:aws:states:us-east-1:111122223333:stateMachine:BillingStack-prod-MonthlyClose",
-        "name": "MonthlyClose runs",
-        "errors": 26.0
+        "errors": 37.99939816207958
       }
     ],
     "cleanup": {
@@ -4730,8 +4848,8 @@
     "stale_after_hours": 24
   },
   "changes": {
-    "since": "2026-11-26T23:10:17.014264Z",
-    "summary": "1 new resource, 1 removed, 1 setting changed, 1 new thing to look at, 1 new error message",
+    "since": "2026-11-22T12:00:00Z",
+    "summary": "1 new resource, 1 removed, 1 setting changed, 2 new things to look at, 1 thing no longer needs attention, 1 new error message",
     "added": [
       {
         "id": "arn:aws:s3:::reports-output",
@@ -4767,13 +4885,16 @@
     "findings_new": [],
     "findings_resolved": [],
     "attention_new": [
+      "Errors start at checkout-api",
       "checkout-order-events can be processed twice"
     ],
-    "attention_resolved": [],
+    "attention_resolved": [
+      "Errors come back through checkout-alb"
+    ],
     "level": null,
     "health": [],
     "new_errors": [
-      "checkout-api: pg: connection pool exhausted (max <n> connections), waited <n> ms"
+      "checkout-api: pg: connection pool exhausted (max N connections), waited N ms"
     ],
     "cleanup_monthly": [
       36.5,
@@ -4783,13 +4904,19 @@
       {
         "tag": "attention",
         "label": "Needs attention",
+        "text": "Errors start at checkout-api",
+        "id": null
+      },
+      {
+        "tag": "attention",
+        "label": "Needs attention",
         "text": "checkout-order-events can be processed twice",
         "id": null
       },
       {
         "tag": "error",
         "label": "New error",
-        "text": "checkout-api: pg: connection pool exhausted (max <n> connections), waited <n> ms",
+        "text": "checkout-api: pg: connection pool exhausted (max N connections), waited N ms",
         "id": null
       },
       {
@@ -4809,6 +4936,12 @@
         "label": "Changed",
         "text": "InvoiceProcessor: Timeout (s) 5 → 60",
         "id": "arn:aws:lambda:us-east-1:111122223333:function:BillingStack-prod-InvoiceProcessor9F3A21-XK2"
+      },
+      {
+        "tag": "resolved",
+        "label": "Resolved",
+        "text": "Errors come back through checkout-alb",
+        "id": null
       }
     ]
   }

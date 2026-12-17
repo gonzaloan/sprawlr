@@ -4,3 +4,9 @@ app/dist/
 app/src-tauri/gen/
 snapshot.json
 *.tsbuildinfo
+
+# Snapshots the playwright-cli tool leaves while checking the app.
+.playwright-cli/
+
+# The design generator for the web demo, built by `npm run wasm` from crates/sprawlr-wasm.
+app/public/sprawlr-iac.wasm

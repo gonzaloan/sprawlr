@@ -7,12 +7,16 @@ interface Props {
   onShow: (id: string) => void;
   /** Whether it has a tile on the diagram: an Elastic IP, a security group or a role doesn't. */
   onDiagram: (id: string) => boolean;
-  onClose: () => void;
+  /** Its ×. Left out when the panel has a way back, named, that does the same. */
+  onClose?: () => void;
 }
+
+/** Kinds AWS doesn't bill for: removing them saves no money, only clutter. */
+const FREE = new Set(["security_group", "iam_role", "iam_policy"]);
 
 const STATE: Record<Lifecycle["state"], { label: string; hint: string }> = {
   zombie: { label: "Costs money, unused", hint: "Idle or orphaned, and billed every month." },
-  idle: { label: "Idle", hint: "Wired up, but no activity in the measured window." },
+  idle: { label: "Idle", hint: "No activity in the window sprawlr read." },
   orphaned: { label: "Orphaned", hint: "Nothing uses it and it uses nothing." },
 };
 
@@ -32,9 +36,11 @@ export function Cleanup({ ix, items, onShow, onDiagram, onClose }: Props) {
               : "Nothing looks unused. To detect idle resources, scan with alarms, metrics and traces included."}
           </p>
         </div>
-        <button className="panel__close" aria-label="Close" onClick={onClose}>
-          ×
-        </button>
+        {onClose && (
+          <button className="panel__close" aria-label="Close" onClick={onClose}>
+            ×
+          </button>
+        )}
       </header>
       {order.map((state) => {
         const rows = items.filter((l) => l.state === state);
@@ -47,7 +53,7 @@ export function Cleanup({ ix, items, onShow, onDiagram, onClose }: Props) {
               {rows.map((l) => {
                 const n = ix.byId.get(l.node);
                 const vpc = n && vpcOf(ix, n);
-                const cost = l.monthly_cost !== null ? `${monthlyCost(l.monthly_cost)}/mo` : n?.kind.type === "security_group" ? "Free" : "Usage-based";
+                const cost = l.monthly_cost !== null ? `${monthlyCost(l.monthly_cost)}/mo` : n && FREE.has(n.kind.type) ? "Free" : "Usage-based";
                 return (
                   <li key={l.node}>
                     <button className="cleanup__item" onClick={() => onShow(l.node)}>

@@ -1,8 +1,18 @@
-import { DESIGN_VERB, disconnect, type Design } from "../../domain";
-import { nameIn, type Change } from "./shared";
+import { disconnect, verbPhrase, type Design } from "../../domain";
+import { kindIn, nameIn, type Change } from "./shared";
 
 /** The line picked on the diagram: what it stands for, to remove. */
-export function LineCard({ design, at, onChange, onDone }: { design: Design; at: number[]; onChange: Change; onDone: () => void }) {
+export function LineCard({
+  design,
+  at,
+  onChange,
+  onDone,
+}: {
+  design: Design;
+  at: number[];
+  onChange: Change;
+  onDone: () => void;
+}) {
   return (
     <section className="design__card" aria-label="Connection">
       <div className="design__cardhead">
@@ -17,9 +27,22 @@ export function LineCard({ design, at, onChange, onDone }: { design: Design; at:
           return (
             <li key={i} className="design__line">
               <span>
-                {nameIn(design, l.from)} <span className="muted">{DESIGN_VERB[l.verb]}</span> {nameIn(design, l.to)}
+                {nameIn(design, l.from)}{" "}
+                <span className="muted">
+                  {verbPhrase(l.verb, kindIn(design, l.to))}
+                </span>{" "}
+                {nameIn(design, l.to)}
               </span>
-              <button className="btn btn--small btn--quiet" onClick={() => (onChange(disconnect(design, i), "Removed a connection"), onDone())}>
+              <button
+                className="btn btn--small btn--quiet"
+                onClick={() => (
+                  onChange(disconnect(design, i), {
+                    said: "Removed a connection",
+                    kind: "remove",
+                  }),
+                  onDone()
+                )}
+              >
                 Remove
               </button>
             </li>

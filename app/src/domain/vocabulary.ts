@@ -72,6 +72,7 @@ const PLURAL: Record<string, string> = {
   "EventBridge bus": "EventBridge buses",
   "Step Functions": "Step Functions state machines",
   ElastiCache: "ElastiCache clusters",
+  "IAM policy": "IAM policies",
   Internet: "Internet",
 };
 
@@ -91,6 +92,13 @@ export const EDGE_VERB: Record<EdgeKind, string> = {
   assumes_role: "assumes",
   network_reachable: "can reach",
 };
+
+/** Connections that are how a component is set up (roles, keys, secrets, network reach), not what it does. */
+export const SETUP_KINDS: ReadonlySet<EdgeKind> = new Set<EdgeKind>(["assumes_role", "uses_secret", "encrypted_with", "network_reachable", "exposed_via"]);
+
+/** A line's verb, as SQS and HTTP say it: a function sends to a queue, and calls an API outside the account. */
+export const edgeVerbTo = (kind: EdgeKind, target?: string) =>
+  kind === "publishes" && target === "sqs_queue" ? "sends to" : kind === "invokes" && target === "external_endpoint" ? "calls" : EDGE_VERB[kind];
 
 /**
  * Human name for a resource. CloudFormation physical names look like

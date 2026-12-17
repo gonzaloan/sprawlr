@@ -1,7 +1,7 @@
 // The resources a diagram draws, with the first ring of what they talk to.
 import type { ArchEdge, ArchNode } from "./types";
-import { type Index, inEnv, mappable, shown, vpcOf } from "./graph";
-import { EDGE_VERB, layerOf } from "./vocabulary";
+import { type Index, inEnv, inNoEnv, mappable, shown, vpcOf } from "./graph";
+import { edgeVerbTo, layerOf } from "./vocabulary";
 
 export interface ViewNode {
   id: string;
@@ -25,7 +25,11 @@ export function appView(ix: Index, app: string, env: string | null, permissions 
 
 /** Every resource of the account in an environment, for views that draw resources, not apps. */
 export function everythingView(ix: Index, env: string | null, permissions = false): View {
-  return resourceView(ix, ix.snap.nodes.filter((n) => mappable(n) && inEnv(n, env)), permissions);
+  // In an environment, what belongs to none (the internet, a third party) comes in only as a neighbour
+  // of something there: otherwise it would bring the other environments with it. What no environment
+  // would draw at all is drawn in each.
+  const own = ix.snap.nodes.filter((n) => mappable(n) && (env === null || (n.env ? inEnv(n, env) : inNoEnv(ix, n))));
+  return resourceView(ix, own, permissions);
 }
 
 function resourceView(ix: Index, members: ArchNode[], permissions: boolean): View {
@@ -57,5 +61,5 @@ function resourceView(ix: Index, members: ArchNode[], permissions: boolean): Vie
 }
 
 /** A queue, topic or stream handing work to its consumer reads as delivery, not as the queue reading. */
-export const hopVerb = (h: { kind: ArchEdge["kind"]; mode: "sync" | "async" }) =>
-  h.mode === "async" && (h.kind === "reads" || h.kind === "subscribes") ? "delivers to" : EDGE_VERB[h.kind];
+export const hopVerb = (h: { kind: ArchEdge["kind"]; mode: "sync" | "async" }, target?: string) =>
+  h.mode === "async" && (h.kind === "reads" || h.kind === "subscribes") ? "delivers to" : edgeVerbTo(h.kind, target);

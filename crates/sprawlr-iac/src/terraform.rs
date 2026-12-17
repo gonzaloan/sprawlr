@@ -4,7 +4,7 @@
 
 use crate::cloudformation::describe;
 use crate::model::CodeFile;
-use crate::naming::{json_in_awscc, terraform_attribute, terraform_top_attribute};
+use crate::naming::{json_in_awscc, partition, terraform_attribute, terraform_top_attribute};
 use crate::plan::{Export, Reference, Val};
 use crate::schema::Shape;
 use std::collections::BTreeSet;
@@ -118,7 +118,7 @@ fn imports(e: &Export) -> String {
 }
 
 fn resources(e: &Export, group: &str, members: &[usize]) -> String {
-    let mut s = format!("# {group}: written by sprawlr on {}{}.\n", e.date, e.written_from());
+    let mut s = format!("# {group}: written by sprawlr{}{}.\n", e.written_on(), e.written_from());
     for &i in members {
         let r = &e.resources[i];
         let mut items = Vec::new();
@@ -203,8 +203,12 @@ fn expr(e: &Export, v: &Val, depth: usize, in_json: bool) -> String {
         Val::Input(i) => format!("var.{}", e.inputs[*i].variable),
         Val::Ref(r) => reference(e, r),
         Val::Account(r) => format!("split(\":\", {})[4]", reference(e, r)),
+        Val::Region => quote(&e.default_region),
+        Val::Partition => quote(partition(&e.default_region)),
         Val::Join(parts) => interpolated(parts.iter().map(|p| match p {
             Val::Str(s) => (false, s.clone()),
+            Val::Region => (false, e.default_region.clone()),
+            Val::Partition => (false, partition(&e.default_region).to_string()),
             other => (true, expr(e, other, depth, in_json)),
         })),
         Val::List(items) if items.is_empty() => "[]".into(),

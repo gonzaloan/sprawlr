@@ -171,7 +171,8 @@ pub fn of(g: &ArchGraph, insights: &Insights) -> AccountStatus {
     let mut flows_with_errors: Vec<FlowErrors> = insights
         .flows
         .iter()
-        .filter(|f| f.errors_24h > 0.0)
+        // At least one error a day: a flow charged a sliver of a shared component's errors has none.
+        .filter(|f| f.has_errors())
         .map(|f| FlowErrors { flow: f.id.clone(), name: f.name.clone(), errors: f.errors_24h })
         .collect();
     flows_with_errors.sort_by(|a, b| b.errors.total_cmp(&a.errors).then(a.name.cmp(&b.name)));
@@ -249,9 +250,14 @@ mod tests {
         let snap = demo();
         let s = snap.status.clone().expect("status computed with the snapshot");
         assert_eq!(s.level, Level::ActNow);
-        assert_eq!(s.headline, "2 to act on now, 3 to plan for");
+        // What checkout's callers see and what fails in its background are the two things to act on;
+        // the limits (1.25× and 1.47× away) are to plan for.
+        assert_eq!(s.headline, "2 to act on now, 4 to plan for");
         let top: Vec<&str> = s.top().iter().map(|i| i.title.as_str()).collect();
-        assert_eq!(top, ["Errors start at InvoiceProcessor", "checkout-orders-db saturates first", "InvoicesTable is on 2 flows"]);
+        assert_eq!(
+            top,
+            ["Errors start at checkout-api", "In the background, errors start at InvoiceProcessor", "checkout-orders-db saturates first"]
+        );
         let checkout = snap.insights.flows.iter().find(|f| f.name == "Web requests to checkout").unwrap();
         assert_eq!(s.top()[0].open, Target::Flow(checkout.id.clone()), "opens the flow it happens in");
         assert_eq!(s.account.as_deref(), Some("111122223333"));
@@ -260,8 +266,10 @@ mod tests {
     #[test]
     fn demo_flows_with_errors_and_cleanup() {
         let s = demo().status.unwrap();
-        let flows: Vec<(&str, f64)> = s.flows_with_errors.iter().map(|f| (f.name.as_str(), f.errors)).collect();
-        assert_eq!(flows, [("Web requests to checkout", 45.0), ("MonthlyClose runs", 26.0)]);
+        let flows: Vec<(&str, f64)> = s.flows_with_errors.iter().map(|f| (f.name.as_str(), f.errors.round())).collect();
+        // MonthlyClose runs once a day through InvoiceProcessor, whose errors come in with checkout;
+        // checkout's are 26 in the background and 12 its caller sees (checkout-api's 7 among them).
+        assert_eq!(flows, [("Web requests to checkout", 38.0)]);
         assert_eq!(s.cleanup.resources, 5);
         assert!((s.cleanup.monthly_cost - 36.50).abs() < 0.01, "{}", s.cleanup.monthly_cost);
     }

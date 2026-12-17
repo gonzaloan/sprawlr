@@ -81,6 +81,54 @@ pub fn parse_document(name: &str, doc: &Value) -> Policy {
     }
 }
 
+/// A principal as a person reads it mid-sentence, from the account `here` the role is in:
+/// "GitHub Actions", "role deployer in account 444455556666", "anyone with AWS credentials".
+pub fn principal_words(p: &Principal, here: &str) -> String {
+    let arn_account = |arn: &str| arn.split(':').nth(4).unwrap_or_default().to_string();
+    match p.kind {
+        PrincipalKind::Service => format!("the {} service", p.id.trim_end_matches(".cn").trim_end_matches(".amazonaws.com")),
+        PrincipalKind::Account if p.id == here => "this account".into(),
+        PrincipalKind::Account => format!("account {}", p.id),
+        PrincipalKind::User if p.id == here => "users of this account".into(),
+        PrincipalKind::User => format!("users of account {}", p.id),
+        PrincipalKind::Role => {
+            let path: Vec<&str> = p.id.splitn(6, ':').nth(5).unwrap_or_default().split('/').collect();
+            let name = if path.first() == Some(&"assumed-role") { path.get(1) } else { path.last() }.copied().unwrap_or(&p.id);
+            let account = arn_account(&p.id);
+            if account == here {
+                format!("role {name}")
+            } else {
+                format!("role {name} in account {account}")
+            }
+        }
+        PrincipalKind::Federated => federated_words(&p.id),
+        PrincipalKind::Deleted => "a role or user that no longer exists".into(),
+        PrincipalKind::Anyone => "anyone with AWS credentials".into(),
+    }
+}
+
+fn federated_words(id: &str) -> String {
+    if id.contains("token.actions.githubusercontent.com") {
+        return "GitHub Actions".into();
+    }
+    if id == "cognito-identity.amazonaws.com" {
+        return "Cognito identity pools".into();
+    }
+    if id.contains("oidc-provider/oidc.eks.") {
+        return "EKS service accounts".into();
+    }
+    if id == "accounts.google.com" {
+        return "Google sign-in".into();
+    }
+    if let Some((_, provider)) = id.split_once("saml-provider/") {
+        return format!("SAML sign-in through {provider}");
+    }
+    match id.split_once("oidc-provider/") {
+        Some((_, host)) => format!("sign-in through {}", host.split('/').next().unwrap_or(host)),
+        None => id.to_string(),
+    }
+}
+
 /// Who a trust policy lets take a role on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

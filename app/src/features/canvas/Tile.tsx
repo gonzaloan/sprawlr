@@ -1,11 +1,16 @@
+import { Fragment } from "react";
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
-import { displayName, kindInfo, type ArchNode, type TileSignal } from "../../domain";
+import { displayName, kindInfo, nameParts, type ArchNode, type TileSignal } from "../../domain";
+import type { ChipAt } from "./placement";
 
 export type Signal = TileSignal;
 
 export type TileData = {
   node: ArchNode;
   zones?: string;
+  /** Where its chips hang: where no line reaches (`chipCorners`). */
+  zonesAt?: ChipAt;
+  changeAt?: ChipAt;
   shared?: boolean;
   signal?: Signal;
   dim: boolean;
@@ -26,6 +31,8 @@ export function Ports() {
 }
 
 const LEVEL = { high: "Act now", medium: "Plan for it" } as const;
+
+const chipClass = (at: ChipAt) => `ctile__chip--${at.edge}-${at.side}`;
 
 /** One component: its mark and name; the panel says the rest. */
 export function Tile({ data }: NodeProps<Node<TileData>>) {
@@ -54,6 +61,8 @@ export function Tile({ data }: NodeProps<Node<TileData>>) {
   ]
     .filter(Boolean)
     .join(", ");
+  const zonesAt = data.zonesAt ?? { edge: "top", side: "left", offset: 10 };
+  const changeAt = data.changeAt ?? { edge: "bottom", side: "right", offset: 10 };
   return (
     <div className={cls} data-layer={k.layer} title={`${name}: ${said}`}>
       <Ports />
@@ -67,16 +76,21 @@ export function Tile({ data }: NodeProps<Node<TileData>>) {
           {k.glyph}
         </span>
         <span className="ctile__name" aria-hidden>
-          {name}
+          {nameParts(name).map((part, i) => (
+            <Fragment key={i}>
+              {i > 0 && <wbr />}
+              {part}
+            </Fragment>
+          ))}
         </span>
       </button>
       {data.zones && (
-        <span className="ctile__zones" aria-hidden>
+        <span className={`ctile__zones ${chipClass(zonesAt)}`} style={{ [zonesAt.side]: zonesAt.offset }} aria-hidden>
           {data.zones}
         </span>
       )}
       {s?.change && (
-        <span className={`ctile__change ctile__change--${s.change}`} aria-hidden>
+        <span className={`ctile__change ctile__change--${s.change} ${chipClass(changeAt)}`} style={{ [changeAt.side]: changeAt.offset }} aria-hidden>
           {s.change === "new" ? "New" : "Changed"}
         </span>
       )}

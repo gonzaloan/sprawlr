@@ -2,8 +2,8 @@
 // hold mirrors sprawlr-iac's design.rs, so the panel refuses what the generator would refuse,
 // with the same words: crates/sprawlr-iac/tests/design-checks.json holds the cases both answer.
 // A design is drawn by the same canvas as an account: designSnapshot.
-import { inEnv, permissionOnly, type Index } from "./graph";
-import { displayName, layerOf } from "./vocabulary";
+import { inEnv, permissionOnly, vpcOf, type Index } from "./graph";
+import { SETUP_KINDS, displayName, kindInfo, layerOf, pluralOf } from "./vocabulary";
 import type { ArchEdge, ArchNode, EdgeKind, Snapshot } from "./types";
 
 export type DesignKind = "http_api" | "lambda_function" | "sqs_queue" | "sns_topic" | "event_bus" | "dynamo_table" | "s3_bucket";
@@ -47,6 +47,9 @@ export const DESIGN_VERB: Record<DesignVerb, string> = {
   delivers_to: "delivers to",
 };
 
+/** How a connection reads: a function publishes to a topic or a bus, and sends to a queue, as SQS says. */
+export const verbPhrase = (v: DesignVerb, to: DesignKind) => (v === "publishes" && to === "sqs_queue" ? "sends to" : DESIGN_VERB[v]);
+
 const ALLOWED: Record<DesignKind, Partial<Record<DesignKind, DesignVerb[]>>> = {
   http_api: { lambda_function: ["routes_to"] },
   lambda_function: {
@@ -68,7 +71,7 @@ const MESSAGING = "A queue delivers to a function; a topic to a function or a qu
 const STORES = "Tables and buckets are read and written by functions; they start nothing here.";
 const REFUSAL: Record<DesignKind, string> = {
   http_api: "An API routes requests to a Lambda function.",
-  lambda_function: "A function invokes functions, reads and writes tables and buckets, and publishes to queues, topics and buses.",
+  lambda_function: "A function invokes functions, reads and writes tables and buckets, sends to queues, and publishes to topics and buses.",
   sqs_queue: MESSAGING,
   sns_topic: MESSAGING,
   event_bus: MESSAGING,
@@ -103,19 +106,113 @@ export const typedName = (text: string) => text.replace(/\s/g, "-");
  * connection that would make the design one the generator refuses (a loop, a second route).
  */
 export function targetsFor(d: Design, from: string): { id: string; verbs: DesignVerb[] }[] {
+  return allowedIn(waysFrom(d, from));
+}
+
+/**
+ * The components that could still connect to `to`, and how: what calls a component just added is
+ * usually drawn already, so its card offers that as well as what it calls.
+ */
+export function sourcesFor(d: Design, to: string): { id: string; verbs: DesignVerb[] }[] {
+  return allowedIn(waysTo(d, to));
+}
+
+/**
+ * The components of a kind `from` could connect to that a rule keeps out (a loop, a second route
+ * from an API), with the rule in words. Kinds it never connects to aren't listed: `connectsTo` says those.
+ */
+export function refusedTargets(d: Design, from: string): { id: string; why: string }[] {
+  return refusedIn(waysFrom(d, from));
+}
+
+/** The components of a kind that could connect to `to` that a rule keeps out, with the rule in words. */
+export function refusedSources(d: Design, to: string): { id: string; why: string }[] {
+  return refusedIn(waysTo(d, to));
+}
+
+export interface ConnectionChoice {
+  key: string;
+  from: string;
+  to: string;
+  verb: DesignVerb;
+  /** Into the component the choices are for, or out of it. */
+  way: "in" | "out";
+  /** "orders-api routes to create-order": the sentence the drawing will read. */
+  text: string;
+}
+
+/** Kinds that hand work on: one with nothing to deliver to yet is waiting for its consumer. */
+const HANDS_ON: DesignKind[] = ["sqs_queue", "sns_topic", "event_bus"];
+
+/**
+ * Every connection still open to or from a component, one sentence each, the likeliest first: a
+ * queue, topic or bus still waiting for a consumer, then the component added last (a service is
+ * drawn in the order it runs), what comes in before what goes out, and the first writer of a store
+ * before a reader.
+ */
+export function connectionChoices(d: Design, id: string): ConnectionChoice[] {
+  const name = (x: string) => d.components.find((c) => c.id === x)?.name ?? x;
+  const kind = (x: string) => d.components.find((c) => c.id === x)!.kind;
+  const way = (from: string, to: string, verb: DesignVerb, w: "in" | "out"): ConnectionChoice => ({
+    key: `${from}>${to}|${verb}`,
+    from,
+    to,
+    verb,
+    way: w,
+    text: `${name(from)} ${verbPhrase(verb, kind(to))} ${name(to)}`,
+  });
+  const added = (x: string) => d.components.findIndex((c) => c.id === x);
+  const waiting = (x: string) => HANDS_ON.includes(kind(x)) && !d.connections.some((l) => l.from === x);
+  const written = (x: string) => d.connections.some((l) => l.to === x && l.verb === "writes");
+  const rank = (c: ConnectionChoice) => {
+    const other = c.way === "in" ? c.from : c.to;
+    return [c.way === "in" && waiting(other) ? 0 : 1, -added(other), c.way === "in" ? 0 : 1, c.verb === "reads" && !written(c.to) ? 1 : 0];
+  };
+  const ranked = [
+    ...sourcesFor(d, id).flatMap((s) => s.verbs.map((v) => way(s.id, id, v, "in"))),
+    ...targetsFor(d, id).flatMap((t) => t.verbs.map((v) => way(id, t.id, v, "out"))),
+  ].map((c) => ({ c, r: rank(c) }));
+  // Ties keep the drawing's order: reads before writes, as `ALLOWED` lists them.
+  return ranked.sort((a, b) => a.r.map((v, i) => v - b.r[i]).find((v) => v !== 0) ?? 0).map((x) => x.c);
+}
+
+interface Ways {
+  id: string;
+  allowed: DesignVerb[];
+  why: string | null;
+}
+
+const allowedIn = (ways: Ways[]) => ways.flatMap((w) => (w.allowed.length ? [{ id: w.id, verbs: w.allowed }] : []));
+const refusedIn = (ways: Ways[]) => ways.flatMap((w) => (!w.allowed.length && w.why ? [{ id: w.id, why: w.why.replace(UNDO_A_LOOP, "") }] : []));
+
+/** For each other component: the ways still open from `from` to it, and why the others would break the design. */
+function waysFrom(d: Design, from: string): Ways[] {
   const a = d.components.find((c) => c.id === from);
   if (!a) return [];
-  // Only what the connections would break counts: a name still being typed mustn't let a loop through.
   const before = connectionProblem(d);
-  const keeps = (to: string, v: DesignVerb) => {
-    const after = connectionProblem(connect(d, a.id, to, v));
-    return after === null || after === before;
+  return d.components.flatMap((b) => waysBetween(d, a, b, before));
+}
+
+/** For each other component: the ways still open from it to `to`, and why the others would break the design. */
+function waysTo(d: Design, to: string): Ways[] {
+  const b = d.components.find((c) => c.id === to);
+  if (!b) return [];
+  const before = connectionProblem(d);
+  return d.components.flatMap((a) => waysBetween(d, a, b, before).map((w) => ({ ...w, id: a.id })));
+}
+
+/** The ways `a` can still connect to `b` (as `b`'s id), or nothing when its kind never does or all are drawn. */
+function waysBetween(d: Design, a: DesignComponent, b: DesignComponent, before: string | null): Ways[] {
+  if (a.id === b.id) return [];
+  const open = verbsFor(a.kind, b.kind).filter((v) => !d.connections.some((l) => l.from === a.id && l.to === b.id && l.verb === v));
+  if (!open.length) return [];
+  // Only what the connection would break counts: a name still being typed mustn't let a loop through.
+  const problem = (v: DesignVerb) => {
+    const after = connectionProblem(connect(d, a.id, b.id, v));
+    return after === null || after === before ? null : after;
   };
-  return d.components.flatMap((b) => {
-    if (b.id === a.id) return [];
-    const verbs = verbsFor(a.kind, b.kind).filter((v) => !d.connections.some((l) => l.from === a.id && l.to === b.id && l.verb === v) && keeps(b.id, v));
-    return verbs.length ? [{ id: b.id, verbs }] : [];
-  });
+  const problems = open.map((v) => ({ v, why: problem(v) }));
+  return [{ id: b.id, allowed: problems.filter((x) => !x.why).map((x) => x.v), why: problems.find((x) => x.why)?.why ?? null }];
 }
 
 /** What is wrong with naming a component `name` in this design (`except`: the one being renamed). */
@@ -149,6 +246,9 @@ export function checkDesign(d: Design): string | null {
   return connectionProblem(d);
 }
 
+/** What a drawn loop asks for. A refused connection isn't drawn, so its refusal stops before it. */
+const UNDO_A_LOOP = " Remove one of those connections.";
+
 /** What the generator would refuse in the connections alone: what they join, how, twice, in a loop. */
 function connectionProblem(d: Design): string | null {
   const kind = (id: string) => d.components.find((c) => c.id === id)?.kind;
@@ -175,8 +275,8 @@ function connectionProblem(d: Design): string | null {
   if (cycle) {
     const names = cycle.slice(0, -1);
     return names.length === 1
-      ? `${names[0]} would invoke itself without end: what it sends comes back to it. Remove one of those connections.`
-      : `${listed(names)} would invoke each other without end: ${cycle.join(" → ")}. Remove one of those connections.`;
+      ? `${names[0]} would invoke itself without end: what it sends comes back to it.${UNDO_A_LOOP}`
+      : `${listed(names)} would invoke each other without end: ${cycle.join(" → ")}.${UNDO_A_LOOP}`;
   }
   return null;
 }
@@ -325,16 +425,29 @@ function usable(name: string, kind: DesignKind, taken: Set<string>): string {
   return out;
 }
 
+/** What an app's parts talk to, as configured or seen (what only IAM allows is not how they talk). */
+const talkedTo = (ix: Index, members: ArchNode[]) =>
+  members.flatMap((n) =>
+    [...(ix.out.get(n.id) ?? []), ...(ix.inc.get(n.id) ?? [])]
+      .filter((e) => !permissionOnly(e) && !SETUP_KINDS.has(e.kind))
+      .flatMap((e) => {
+        const other = ix.byId.get(e.from === n.id ? e.to : e.from);
+        return other ? [{ member: n, other, edge: e }] : [];
+      }),
+  );
+
+/** The account's components a drawing of an app holds: its own, and what they talk to that a design can draw. */
+function pickedFor(ix: Index, app: string, env: string | null): Map<string, ArchNode> {
+  const members = designableMembers(ix, app, env);
+  const picked = new Map(members.map((n) => [n.id, n]));
+  for (const { other } of talkedTo(ix, members)) if (designable(other) && inEnv(other, env)) picked.set(other.id, other);
+  return picked;
+}
+
 /** An app's serverless parts, what they talk to of the same kinds, and the connections between them. */
 export function designFrom(ix: Index, app: string, env: string | null): Design {
-  const drawable = (n: ArchNode | undefined): n is ArchNode => !!n && designable(n) && inEnv(n, env);
-  const members = ix.snap.nodes.filter((n) => n.app?.value === app && drawable(n));
-  const picked = new Map(members.map((n) => [n.id, n]));
-  for (const n of members)
-    for (const e of [...(ix.out.get(n.id) ?? []), ...(ix.inc.get(n.id) ?? [])]) {
-      const other = ix.byId.get(e.from === n.id ? e.to : e.from);
-      if (!permissionOnly(e) && drawable(other)) picked.set(other.id, other);
-    }
+  const members = designableMembers(ix, app, env);
+  const picked = pickedFor(ix, app, env);
 
   const taken = new Set<string>();
   const ids = new Map<string, string>();
@@ -343,7 +456,7 @@ export function designFrom(ix: Index, app: string, env: string | null): Design {
     ids.set(n.id, `c${i + 1}`);
     return { id: `c${i + 1}`, kind, name: usable(displayName(n), kind, taken) };
   });
-  const kindOf = (id: string) => FROM_SNAPSHOT[ix.byId.get(id)!.kind.type];
+  const kindOf = kindIn(ix);
 
   const connections: DesignConnection[] = [];
   const routed = new Set<string>();
@@ -365,12 +478,91 @@ export function designFrom(ix: Index, app: string, env: string | null): Design {
   return { name: app, region, components, connections };
 }
 
-/** An app's parts a design can't hold (they need a network, or can't be drawn yet), by name. */
-export function leftOutOf(ix: Index, app: string, env: string | null): string[] {
-  return ix.snap.nodes
-    .filter((n) => n.app?.value === app && inEnv(n, env) && !designable(n) && !["identity", "network", "scope"].includes(layerOf(n)))
-    .map(displayName);
+/** A design's kind for a component of the account it can hold. */
+const kindIn = (ix: Index) => (id: string) => FROM_SNAPSHOT[ix.byId.get(id)!.kind.type];
+
+/**
+ * Roles, keys, networks and accounts are how a drawing is set up when deployed, not parts it draws;
+ * nor is the internet, which a design's HTTP API is open to already.
+ */
+const isSetup = (n: ArchNode) => ["identity", "network", "scope"].includes(layerOf(n)) || n.kind.type === "internet";
+
+/** An app's parts a design can't hold. */
+const leftOutOf = (ix: Index, app: string, env: string | null) => ix.snap.nodes.filter((n) => n.app?.value === app && inEnv(n, env) && !designable(n) && !isSetup(n));
+
+/** Why a design leaves a component out, in a few words. */
+function whyLeftOut(ix: Index, n: ArchNode): string {
+  if (layerOf(n) === "external") return "outside your AWS account";
+  if (n.kind.type === "api_gateway") return `a ${(n.attrs as { protocol?: string } | null)?.protocol === "WEBSOCKET" ? "WebSocket" : "REST"} API: a design draws HTTP APIs`;
+  if (vpcOf(ix, n)) return "it runs in a VPC, which a design doesn't hold yet";
+  return `${pluralOf(kindInfo(n).label)} can't be drawn yet`;
 }
+
+export interface StartNote {
+  /** Components of other apps the drawing holds, as an app's parts talk to them. */
+  added: { name: string; app: string | null; why: string }[];
+  /** Its parts, and what they talk to, the drawing can't hold. */
+  left: { name: string; why: string }[];
+}
+
+/** What starting a drawing from an app brings in from other apps and leaves out, each with why. */
+export function startingFrom(ix: Index, app: string, env: string | null): StartNote {
+  const links = talkedTo(ix, designableMembers(ix, app, env));
+  const picked = pickedFor(ix, app, env);
+  const kindOf = kindIn(ix);
+  // Why it came in: the first connection the drawing draws between it and one of the app's parts.
+  const why = (n: ArchNode) => {
+    for (const link of links.filter((t) => t.other.id === n.id)) {
+      const c = asDrawn(link.edge, kindOf);
+      if (!c) continue;
+      const verb = verbPhrase(c.verb, kindOf(c.to));
+      return c.from === n.id ? `it ${verb} ${displayName(link.member)}` : `${displayName(link.member)} ${verb} it`;
+    }
+    return null;
+  };
+  const added = [...picked.values()].flatMap((n) => {
+    const said = n.app?.value !== app ? why(n) : null;
+    return said ? [{ name: displayName(n), app: n.app?.value ?? null, why: said }] : [];
+  });
+  const beyond = links.map((t) => t.other).filter((n) => !picked.has(n.id) && n.app?.value !== app && inEnv(n, env) && !isSetup(n));
+  const left = [...new Map([...leftOutOf(ix, app, env), ...beyond].map((n) => [n.id, n])).values()].map((n) => ({ name: displayName(n), why: whyLeftOut(ix, n) }));
+  return { added, left };
+}
+
+/** A start's note: what came in from elsewhere, and what isn't drawn, a sentence each when there is any. */
+export function startNoteSaid(note: StartNote): string[] {
+  const added = note.added.map((x) => `${x.name}${x.app ? `, from ${x.app}` : ""} (${x.why})`);
+  const left = note.left.map((x) => `${x.name} (${x.why})`);
+  return [...(added.length ? [`Added from other apps, as new resources: ${added.join("; ")}.`] : []), ...(left.length ? [`Not drawn: ${left.join("; ")}.`] : [])];
+}
+
+/** An app's parts a design can hold, in the environment shown. */
+const designableMembers = (ix: Index, app: string, env: string | null) => ix.snap.nodes.filter((n) => n.app?.value === app && designable(n) && inEnv(n, env));
+
+export interface StartableApp {
+  app: string;
+  /** Of its parts, how many a drawing keeps. */
+  kept: number;
+  of: number;
+}
+
+/**
+ * The apps a drawing is worth starting from, best first (the most of them kept, then the most parts,
+ * then by name): those it keeps more of than it leaves out, with at least one connection drawn. One
+ * whose core can't be drawn would start a few pieces that read as the app.
+ */
+export function startableApps(ix: Index, apps: string[], env: string | null): StartableApp[] {
+  return apps
+    .flatMap((app) => {
+      const kept = designableMembers(ix, app, env).length;
+      const left = leftOutOf(ix, app, env).length;
+      return kept > left && designFrom(ix, app, env).connections.length > 0 ? [{ app, kept, of: kept + left }] : [];
+    })
+    .sort((a, b) => b.kept / b.of - a.kept / a.of || b.kept - a.kept || a.app.localeCompare(b.app));
+}
+
+/** How an app to start from is offered: "billing, 4 of its 5 parts", or "all its parts". */
+export const partsKept = (s: StartableApp) => `${s.app}, ${s.kept === s.of ? "all its parts" : `${s.kept} of its ${s.of} parts`}`;
 
 const KINDS = new Set<string>(DESIGN_KINDS.map((k) => k.kind));
 const VERBS = new Set<string>(Object.keys(DESIGN_VERB));

@@ -9,7 +9,8 @@
     "typecheck": "tsc --noEmit -p .",
     "test": "vitest run",
     "preview": "vite preview",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "wasm": "cargo build -q -p sprawlr-wasm --release --target wasm32-unknown-unknown && mkdir -p public && cp ../target/wasm32-unknown-unknown/release/sprawlr_wasm.wasm public/sprawlr-iac.wasm"
   },
   "dependencies": {
     "@fontsource/barlow": "^5.3.0",

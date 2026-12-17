@@ -1,8 +1,8 @@
 //! Recommendations that need flow or capacity context.
 
 use super::capacity::{fmt_x, scale_advice};
-use super::signals::{attr_f64, errors, is_buffer, is_prod, is_store, latency_ms};
-use super::{Capacity, Flow, Insight, Priority};
+use super::signals::{attr_f64, is_buffer, is_prod, is_store, latency_ms};
+use super::{Capacity, Flow, Insight, Priority, ACT_NOW_HEADROOM, LEAST_ERRORS};
 use crate::analysis::{display_name, kind_label};
 use crate::{ArchGraph, EdgeKind, Layer, NodeId, NodeKind};
 use serde_json::Value;
@@ -12,16 +12,21 @@ pub fn insights(g: &ArchGraph, flows: &[Flow], capacity: &[Capacity]) -> Vec<Ins
     let mut out = Vec::new();
     let name = |id: &NodeId| g.node(id).map(display_name).unwrap_or_else(|| id.0.clone());
 
-    // Bottleneck: what saturates first if traffic grows.
-    if let Some(c) = capacity.iter().find(|c| c.headroom.is_finite() && g.node(&c.node).is_some_and(is_prod)) {
-        let priority = match c.headroom {
-            h if h < 1.5 => Priority::High,
-            h if h < 3.0 => Priority::Medium,
-            _ => Priority::Low,
-        };
+    // Bottleneck: what saturates first if traffic grows, in the account and in each flow (the one
+    // its panel names), with the same priority wherever it is said. Red is for what is close to its
+    // limit; anything further is to plan for.
+    let priority_at = |h: f64| match h {
+        h if h < ACT_NOW_HEADROOM => Priority::High,
+        h if h < 3.0 => Priority::Medium,
+        _ => Priority::Low,
+    };
+    let limited = |c: &&Capacity| c.headroom.is_finite() && g.node(&c.node).is_some_and(is_prod);
+    let mut said: BTreeSet<NodeId> = BTreeSet::new();
+    if let Some(c) = capacity.iter().find(limited) {
+        said.insert(c.node.clone());
         out.push(Insight {
             kind: "bottleneck".into(),
-            priority,
+            priority: priority_at(c.headroom),
             title: format!("{} saturates first", name(&c.node)),
             detail: format!(
                 "{}; it reaches its limit at {} today's traffic. Everything that depends on it slows down or fails with it.",
@@ -31,6 +36,26 @@ pub fn insights(g: &ArchGraph, flows: &[Flow], capacity: &[Capacity]) -> Vec<Ins
             action: Some(scale_advice(g.node(&c.node))),
             nodes: vec![c.node.clone()],
             flow: None,
+        });
+    }
+    for f in flows {
+        let Some(c) = capacity.iter().filter(limited).find(|c| f.nodes.contains(&c.node)) else { continue };
+        if c.headroom >= 3.0 || !said.insert(c.node.clone()) {
+            continue;
+        }
+        out.push(Insight {
+            kind: "bottleneck".into(),
+            priority: priority_at(c.headroom),
+            title: format!("{} saturates first", name(&c.node)),
+            detail: format!(
+                "In “{}”, {}; it reaches its limit at {} today's traffic. The flow slows down or fails with it.",
+                f.name,
+                c.basis,
+                fmt_x(c.headroom)
+            ),
+            action: Some(scale_advice(g.node(&c.node))),
+            nodes: vec![c.node.clone()],
+            flow: Some(f.id.clone()),
         });
     }
 
@@ -49,11 +74,8 @@ pub fn insights(g: &ArchGraph, flows: &[Flow], capacity: &[Capacity]) -> Vec<Ins
             let single_az = n.attrs.get("multi_az") == Some(&Value::Bool(false));
             out.push(Insight {
                 kind: "shared_dependency".into(),
-                priority: match (is_prod(n), single_az) {
-                    (true, true) => Priority::High,
-                    (true, false) => Priority::Medium,
-                    _ => Priority::Low,
-                },
+                // Being shared is how most accounts are built: worth planning for only in a single zone.
+                priority: if is_prod(n) && single_az { Priority::Medium } else { Priority::Low },
                 title: format!("{} is on {} flows", name(id), fs.len()),
                 detail: format!(
                     "{} sits on the path of {}. A slowdown or outage there is felt by all of them{}.",
@@ -68,18 +90,40 @@ pub fn insights(g: &ArchGraph, flows: &[Flow], capacity: &[Capacity]) -> Vec<Ins
         }
     }
 
-    let mut error_origins: BTreeMap<NodeId, Vec<String>> = BTreeMap::new();
+    // Where errors start, in each flow: among the components that answer its caller (what the caller
+    // sees) and, apart, among those working in the background. Compute and data resources first:
+    // load balancer and API 5xx are symptoms of what sits behind them, so they only count if
+    // nothing else errs; on the caller's path they are lit with the origin they come from.
+    // Keyed by where and whether a caller sees them: one component can fail a caller in one flow and
+    // the background in another, and the two are said apart.
+    let mut error_origins: BTreeMap<(NodeId, bool), Origin> = BTreeMap::new();
     for f in flows {
-        // Where errors start: compute and data resources reporting errors. Load balancer and
-        // API 5xx are symptoms of what sits behind them, so they only count if nothing else errs.
-        let erring: Vec<&NodeId> = f.nodes.iter().filter(|id| g.node(id).is_some_and(|n| errors(n) > 0.0)).collect();
-        let origin = erring
-            .iter()
-            .filter(|id| g.node(id).is_some_and(|n| n.layer() != Layer::Edge))
-            .max_by(|a, b| errors(g.node(a).unwrap()).total_cmp(&errors(g.node(b).unwrap())))
-            .or(erring.first());
-        if let Some(origin) = origin {
-            error_origins.entry((*origin).clone()).or_default().push(f.name.clone());
+        // The errors charged to this flow: a component's shared with other flows count in its share.
+        let charged = |id: &NodeId| f.errors_at.iter().find(|e| &e.node == id).map_or(0.0, |e| e.count);
+        for caller in [true, false] {
+            let erring: Vec<&NodeId> = f.nodes.iter().filter(|id| charged(id) > 0.0 && f.answers_caller(id) == caller).collect();
+            let origin = erring
+                .iter()
+                .filter(|id| g.node(id).is_some_and(|n| n.layer() != Layer::Edge))
+                .max_by(|a, b| charged(a).total_cmp(&charged(b)))
+                .or(erring.first());
+            if let Some(origin) = origin {
+                let o = error_origins.entry(((*origin).clone(), caller)).or_default();
+                o.flows.push(f.name.clone());
+                o.caller = caller;
+                // Each flow is charged its share: together, all of them.
+                o.count += charged(origin);
+                if caller {
+                    o.symptoms.extend(erring.iter().filter(|id| **id != *origin).map(|id| (*id).clone()));
+                    // One failure shows at each component on the caller's path: they see the most any saw.
+                    if let Some(at) = erring.iter().max_by(|a, b| charged(a).total_cmp(&charged(b))) {
+                        o.seen += charged(at);
+                        if o.seen_at.is_none() {
+                            o.seen_at = Some((*at).clone());
+                        }
+                    }
+                }
+            }
         }
         // Long synchronous chain behind a timeout.
         if f.sync_depth >= 4 {
@@ -109,33 +153,45 @@ pub fn insights(g: &ArchGraph, flows: &[Flow], capacity: &[Capacity]) -> Vec<Ins
         }
     }
 
-    for (origin, names) in &error_origins {
+    for ((origin, _), o) in &error_origins {
+        let names = &o.flows;
         let n = g.node(origin).unwrap();
-        let behind = if n.layer() == Layer::Edge { " (returned by what it routes to)" } else { "" };
+        // A load balancer's or an API's 5xx are returned by what it routes to: they don't start there.
+        let edge = n.layer() == Layer::Edge;
+        let behind = if edge { " (returned by what it routes to)" } else { "" };
         let logs = crate::logs::of(n);
         let common = logs.as_ref().and_then(|l| Some((l.patterns.first()?.clone(), l.total)));
-        let downstream: BTreeSet<String> =
-            flows.iter().flat_map(|f| f.hops.iter()).filter(|h| &h.from == origin).map(|h| name(&h.to)).collect();
         out.push(Insight {
             kind: "error_origin".into(),
             priority: Priority::High,
-            title: format!("Errors start at {}", name(origin)),
+            title: if o.caller && edge {
+                format!("Errors come back through {}", name(origin))
+            } else if o.caller {
+                format!("Errors start at {}", name(origin))
+            } else {
+                format!("In the background, errors start at {}", name(origin))
+            },
             detail: format!(
-                "{:.0} errors in the last 24 hours{behind}, affecting {}{}.{}",
-                errors(n),
-                names.iter().map(|x| format!("“{x}”")).collect::<Vec<_>>().join(" and "),
-                if downstream.is_empty() {
-                    String::new()
+                "{}.{}",
+                if o.caller {
+                    let at = if edge {
+                        format!("are returned by what {} routes to", name(origin))
+                    } else {
+                        format!("start at {}", name(origin))
+                    };
+                    said_to_callers(o, names, &name, &at)
                 } else {
-                    format!("; it calls {}", downstream.into_iter().collect::<Vec<_>>().join(", "))
+                    said_in_background(o, names, behind)
                 },
                 match &common {
                     Some((p, total)) if *total > 0.0 =>
-                        format!(" Most common in its logs: “{}” ({:.0} of {:.0} error lines).", p.message, p.count, total),
+                        format!(" Most common in {}'s logs: “{}” ({:.0} of {:.0} error lines).", name(origin), p.message, p.count, total),
                     _ => String::new(),
                 }
             ),
             action: Some(match &common {
+                // The numbers are in the detail already: the action only says where to start.
+                Some((_, total)) if o.caller && *total > 0.0 => "Start with that message in its logs.".into(),
                 Some((p, total)) if *total > 0.0 && p.count / total >= 0.5 => {
                     format!("Start with that message: it is {:.0}% of the error lines.", 100.0 * p.count / total)
                 }
@@ -145,7 +201,7 @@ pub fn insights(g: &ArchGraph, flows: &[Flow], capacity: &[Capacity]) -> Vec<Ins
                         .into()
                 }
             }),
-            nodes: vec![origin.clone()],
+            nodes: std::iter::once(origin.clone()).chain(o.symptoms.iter().cloned()).collect(),
             flow: flows.iter().find(|f| f.name == names[0]).map(|f| f.id.clone()),
         });
     }
@@ -191,6 +247,60 @@ pub fn insights(g: &ArchGraph, flows: &[Flow], capacity: &[Capacity]) -> Vec<Ins
         }
     }
 
-    out.sort_by(|a, b| a.priority.cmp(&b.priority).then(a.title.cmp(&b.title)));
+    // Where errors start comes first at its priority, what callers see before the background, then
+    // what reaches its limit first.
+    let rank = |x: &Insight| match x.kind.as_str() {
+        "error_origin" if x.title.starts_with("Errors start") => 0,
+        "error_origin" => 1,
+        "bottleneck" => 2,
+        _ => 3,
+    };
+    out.sort_by(|a, b| a.priority.cmp(&b.priority).then(rank(a).cmp(&rank(b))).then(a.title.cmp(&b.title)));
     out
+}
+
+/// Where a flow's errors start, for the insight that says so.
+#[derive(Default)]
+struct Origin {
+    /// The flows they are charged to.
+    flows: Vec<String>,
+    /// Some reach a caller (they start on the path that answers it).
+    caller: bool,
+    /// The components on that path they show at too (a load balancer's 5xx).
+    symptoms: BTreeSet<NodeId>,
+    /// Errors a day charged here.
+    count: f64,
+    /// Errors a day the caller sees, and the component they see them at (the most any on the path saw).
+    seen: f64,
+    seen_at: Option<NodeId>,
+}
+
+/// "Callers of “checkout” see 12 errors a day, through checkout-alb's 5xx; 7 start at checkout-api,
+/// and sprawlr sees no cause for the other 5": the numbers the flow's panel gives. The component is
+/// named, not "here": the same words show in the panel of every component they are about. `at`
+/// says where they come from: "start at checkout-api", "are returned by what checkout-alb routes to".
+fn said_to_callers(o: &Origin, flows: &[String], name: &dyn Fn(&NodeId) -> String, at: &str) -> String {
+    let through = o
+        .seen_at
+        .as_ref()
+        .filter(|_| o.seen >= o.count + LEAST_ERRORS)
+        .map(|at| format!(", through {}'s 5xx", name(at)))
+        .unwrap_or_default();
+    let rest = o.seen - o.count;
+    format!(
+        "Callers of {} see {:.0} errors a day{through}; {:.0} {at}{}",
+        quoted(flows),
+        o.seen.max(o.count),
+        o.count,
+        if rest >= LEAST_ERRORS { format!(", and sprawlr sees no cause for the other {rest:.0}") } else { String::new() }
+    )
+}
+
+/// "26 errors a day in the background of “checkout”, where nobody waits for them".
+fn said_in_background(o: &Origin, flows: &[String], behind: &str) -> String {
+    format!("{:.0} errors a day{behind} in the background of {}, where nobody waits for them", o.count, quoted(flows))
+}
+
+fn quoted(flows: &[String]) -> String {
+    flows.iter().map(|x| format!("“{x}”")).collect::<Vec<_>>().join(" and ")
 }

@@ -14,7 +14,7 @@ async function on<T>(event: string, listener: (payload: T) => void) {
 }
 
 export const tauriBackend: Backend = {
-  can: { scan: true, saveDocsToFolder: true, exportCode: true, designCode: true, tray: true, historyKeys: true },
+  can: { scan: true, saveDocsToFolder: true, exportCode: true, designToFolder: true, tray: true, historyKeys: true },
   async view() {
     const { getCurrentWindow } = await import("@tauri-apps/api/window");
     return getCurrentWindow().label === "tray" ? "tray" : "main";

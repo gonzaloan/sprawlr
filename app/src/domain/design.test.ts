@@ -8,20 +8,28 @@ import {
   addComponent,
   checkDesign,
   connect,
+  connectionChoices,
   connectsTo,
   designFrom,
   designSlug,
   designSnapshot,
   emptyDesign,
-  leftOutOf,
+  startingFrom,
+  startNoteSaid,
+  startableApps,
+  partsKept,
   nameProblem,
   targetsFor,
   typedName,
   parseDesign,
   refusal,
+  refusedSources,
+  refusedTargets,
   removeComponent,
+  sourcesFor,
   renameComponent,
   verbsFor,
+  verbPhrase,
   type Design,
 } from "./design";
 
@@ -38,6 +46,8 @@ const orders = (): Design => {
   d = connect(d, id("create-order"), id("emails"), "publishes");
   return connect(d, id("emails"), id("send-email"), "delivers_to");
 };
+
+const nameOf = (d: Design, id: string) => d.components.find((c) => c.id === id)!.name;
 
 const tiles = (items: CanvasItem[]): string[] =>
   items.flatMap((i) => (i.kind === "tile" ? [i.node.name] : i.kind === "box" ? tiles((i as CanvasBox).children) : []));
@@ -89,6 +99,60 @@ describe("a design", () => {
     // send-email publishing to emails, or invoking create-order, would bring its work back to it.
     expect(targetsFor(d, id("send-email")).map(named)).toEqual(["orders:reads+writes"]);
     expect(connectsTo("dynamo_table")).toMatch(/Tables and buckets/);
+  });
+
+  it("offers what could connect into a component just added: what calls it is usually drawn already", () => {
+    let d = emptyDesign("us-east-1");
+    d = addComponent(d, "http_api", "orders-api");
+    d = addComponent(d, "lambda_function", "create-order");
+    const id = (name: string) => d.components.find((c) => c.name === name)!.id;
+    const named = (t: { id: string; verbs: string[] }) => `${d.components.find((c) => c.id === t.id)!.name}:${t.verbs.join("+")}`;
+    expect(targetsFor(d, id("create-order"))).toEqual([]);
+    expect(sourcesFor(d, id("create-order")).map(named)).toEqual(["orders-api:routes_to"]);
+    d = connect(d, id("orders-api"), id("create-order"), "routes_to");
+    d = addComponent(d, "sqs_queue", "order-jobs");
+    expect(sourcesFor(d, id("order-jobs")).map(named)).toEqual(["create-order:publishes"]);
+    // Once create-order sends to it, nothing else drawn can.
+    expect(sourcesFor(connect(d, id("create-order"), id("order-jobs"), "publishes"), id("order-jobs"))).toEqual([]);
+  });
+
+  it("puts what comes in before what goes out, each as the sentence the drawing will read", () => {
+    let d = emptyDesign("us-east-1");
+    d = addComponent(d, "http_api", "orders-api");
+    d = addComponent(d, "lambda_function", "create-order");
+    const id = (name: string) => d.components.find((c) => c.name === name)!.id;
+    d = connect(d, id("orders-api"), id("create-order"), "routes_to");
+    d = addComponent(d, "sqs_queue", "order-jobs");
+    expect(connectionChoices(d, id("order-jobs")).map((c) => c.text)).toEqual(["create-order sends to order-jobs", "order-jobs delivers to create-order"]);
+    const [first] = connectionChoices(d, id("order-jobs"));
+    expect([first.from, first.to, first.verb, first.way]).toEqual([id("create-order"), id("order-jobs"), "publishes", "in"]);
+  });
+
+  it("puts the likeliest first: what waits for a consumer, then the newest component, a first writer before a reader", () => {
+    let d = emptyDesign("us-east-1");
+    d = addComponent(d, "http_api", "orders-api");
+    d = addComponent(d, "lambda_function", "create-order");
+    const id = (name: string) => d.components.find((c) => c.name === name)!.id;
+    d = connect(d, id("orders-api"), id("create-order"), "routes_to");
+    d = addComponent(d, "sqs_queue", "order-jobs");
+    d = connect(d, id("create-order"), id("order-jobs"), "publishes");
+    d = addComponent(d, "lambda_function", "process-order");
+    expect(connectionChoices(d, id("process-order"))[0].text).toBe("order-jobs delivers to process-order");
+    d = connect(d, id("order-jobs"), id("process-order"), "delivers_to");
+    d = addComponent(d, "dynamo_table", "orders");
+    expect(connectionChoices(d, id("orders"))[0].text).toBe("process-order writes orders");
+    d = connect(d, id("process-order"), id("orders"), "writes");
+    // A queue waiting for its consumer comes before a newer component: a table added after it.
+    let t = emptyDesign("us-east-1");
+    t = addComponent(t, "lambda_function", "create-order");
+    t = addComponent(t, "sqs_queue", "order-jobs");
+    const tid = (name: string) => t.components.find((c) => c.name === name)!.id;
+    t = connect(t, tid("create-order"), tid("order-jobs"), "publishes");
+    t = addComponent(t, "dynamo_table", "audit");
+    t = addComponent(t, "lambda_function", "process-order");
+    expect(connectionChoices(t, tid("process-order"))[0].text).toBe("order-jobs delivers to process-order");
+    // Once something writes it, reading is as likely: the newest component still comes first.
+    expect(connectionChoices(d, id("orders")).map((c) => c.text)).toEqual(["process-order reads orders", "create-order reads orders", "create-order writes orders"]);
   });
 
   it("never offers a loop, even while the design has another problem (a name being typed)", () => {
@@ -146,11 +210,56 @@ describe("a design", () => {
     expect(lines).toContain("checkout-notifications delivers_to checkout-email-sender");
 
     expect(d.components.map((c) => c.name)).toContain("InvoiceProcessor");
-    expect(leftOutOf(ix, "checkout", "prod")).toEqual(expect.arrayContaining(["checkout-alb", "checkout-orders-db"]));
-    expect(leftOutOf(ix, "checkout", "prod")).not.toContain("checkout-email-sender");
+    const left = (app: string) => startingFrom(ix, app, "prod").left.map((x) => x.name);
+    expect(left("checkout")).toEqual(expect.arrayContaining(["checkout-alb", "checkout-orders-db"]));
+    expect(left("checkout")).not.toContain("checkout-email-sender");
     // A REST API is another resource than the HTTP APIs a design draws.
     expect(designFrom(ix, "search", "prod").components.map((c) => c.kind)).not.toContain("http_api");
-    expect(leftOutOf(ix, "search", "prod")).toContain("search-public-api");
+    expect(left("search")).toContain("search-public-api");
+  });
+
+  it("says what starting from an app brings from other apps and leaves out, each with why", () => {
+    const ix = buildIndex(demo as unknown as Snapshot);
+    const billing = startingFrom(ix, "billing", "prod");
+    expect(billing.added).toEqual([{ name: "checkout-order-events", app: "checkout", why: "it delivers to InvoiceProcessor" }]);
+    expect(billing.left).toEqual([
+      { name: "MonthlyClose", why: "Step Functions state machines can't be drawn yet" },
+      { name: "api.stripe.com", why: "outside your AWS account" },
+    ]);
+    // What only IAM allows is not how it talks: platform-events is neither added nor left out.
+    expect(JSON.stringify(billing)).not.toContain("platform-events");
+    expect(startingFrom(ix, "checkout", "prod").left).toContainEqual({ name: "checkout-orders-db", why: "it runs in a VPC, which a design doesn't hold yet" });
+    expect(startingFrom(ix, "search", "prod").left).toContainEqual({ name: "search-public-api", why: "a REST API: a design draws HTTP APIs" });
+  });
+
+  it("never lists the internet as left out: an HTTP API of a design is public already", () => {
+    const snap = demo as unknown as Snapshot;
+    const http = { ...snap, nodes: snap.nodes.map((n) => (n.name === "search-public-api" ? { ...n, attrs: { ...(n.attrs ?? {}), protocol: "HTTP" } } : n)) };
+    const note = startingFrom(buildIndex(http as Snapshot), "search", "prod");
+    expect(note.left.map((x) => x.name)).not.toContain("Internet");
+  });
+
+  it("says a start's note in two sentences, naming an app only when there is one", () => {
+    const ix = buildIndex(demo as unknown as Snapshot);
+    expect(startNoteSaid(startingFrom(ix, "billing", "prod"))).toEqual([
+      "Added from other apps, as new resources: checkout-order-events, from checkout (it delivers to InvoiceProcessor).",
+      "Not drawn: MonthlyClose (Step Functions state machines can't be drawn yet); api.stripe.com (outside your AWS account).",
+    ]);
+    const search = startingFrom(ix, "search", "prod");
+    const bus = search.added.find((x) => x.name === "platform-events")!;
+    expect(bus.app).toBeNull();
+    expect(startNoteSaid(search)[0]).toContain(`platform-events (${bus.why})`);
+    expect(startNoteSaid({ added: [], left: [] })).toEqual([]);
+  });
+
+  it("offers to start only from an app it can redraw mostly and connected, saying how much of it", () => {
+    const ix = buildIndex(demo as unknown as Snapshot);
+    // checkout keeps 3 of its 7 parts, without its API, load balancer or database; search 2 of 4,
+    // without its API or index; reporting keeps no connection without its worker.
+    const offered = startableApps(ix, ["checkout", "billing", "reporting", "search"], "prod");
+    expect(offered).toEqual([{ app: "billing", kept: 4, of: 5 }]);
+    expect(partsKept(offered[0])).toBe("billing, 4 of its 5 parts");
+    expect(partsKept({ app: "orders", kept: 3, of: 3 })).toBe("orders, all its parts");
   });
 
   it("names its files the way the generator does", () => {
@@ -162,5 +271,48 @@ describe("a design", () => {
     expect(parseDesign(JSON.stringify(orders()))).toEqual(orders());
     expect(parseDesign("{\"name\": 3}")).toBeNull();
     expect(parseDesign("not json")).toBeNull();
+  });
+});
+
+describe("how a connection reads", () => {
+  it("says a function sends to a queue, as SQS does, and publishes to a topic or a bus", () => {
+    expect(verbPhrase("publishes", "sqs_queue")).toBe("sends to");
+    expect(verbPhrase("publishes", "sns_topic")).toBe("publishes to");
+    expect(verbPhrase("publishes", "event_bus")).toBe("publishes to");
+    expect(verbPhrase("reads", "dynamo_table")).toBe("reads");
+  });
+});
+
+describe("what a component is not offered", () => {
+  it("names the components of a kind it could connect to that a rule keeps out, and why", () => {
+    const d = orders();
+    const api = d.components.find((c) => c.name === "orders-api")!.id;
+    const refused = refusedTargets(d, api);
+    // The API already routes to create-order; send-email is a function too, but an API routes to one.
+    expect(refused.map((r) => nameOf(d, r.id))).toEqual(["send-email"]);
+    expect(refused[0].why).toMatch(/routes to one function/);
+  });
+
+  it("refuses a loop without asking to remove a connection that isn't drawn yet", () => {
+    const d = orders();
+    const sender = d.components.find((c) => c.name === "send-email")!.id;
+    const loop = refusedTargets(d, sender).find((r) => nameOf(d, r.id) === "create-order")!;
+    expect(loop.why).toMatch(/without end/);
+    expect(loop.why).not.toMatch(/Remove one/);
+  });
+
+  it("never offers a source that would close a loop, and says why without asking to remove a connection", () => {
+    const d = orders();
+    const target = d.components.find((c) => c.name === "create-order")!.id;
+    expect(sourcesFor(d, target).map((s) => nameOf(d, s.id))).not.toContain("send-email");
+    const loop = refusedSources(d, target).find((r) => nameOf(d, r.id) === "send-email")!;
+    expect(loop.why).toMatch(/without end/);
+    expect(loop.why).not.toMatch(/Remove one/);
+  });
+
+  it("says nothing of kinds it never connects to: its one sentence covers those", () => {
+    const d = orders();
+    const table = d.components.find((c) => c.name === "orders")!.id;
+    expect(refusedTargets(d, table)).toEqual([]);
   });
 });

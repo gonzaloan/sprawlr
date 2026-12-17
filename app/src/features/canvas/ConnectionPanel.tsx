@@ -1,83 +1,92 @@
-import { EDGE_VERB, EVIDENCE_LABEL, displayName, evidenceSource, strength, type ArchEdge, type Flow, type Index } from "../../domain";
+import { EVIDENCE_LABEL, displayName, evidenceSource, flowLabel, strength, type ArchEdge, type Connection, type Index } from "../../domain";
 
 interface Props {
   ix: Index;
-  from: string;
-  to: string;
-  edges: ArchEdge[];
-  flows: Flow[];
+  connection: Connection;
+  /** The environment shown, which flows' names needn't repeat. */
+  env: string | null;
   onNode: (id: string) => void;
   onFlow: (id: string) => void;
-  onClose: () => void;
+  /** Its ×. Left out when the panel has a way back, named, that does the same. */
+  onClose?: () => void;
   /** The name a collapsed group shows, when an end of the line is one. */
   groupName: (id: string) => string | undefined;
+  /** The flow on screen: its own back link names it, so "Part of" lists only the others. */
+  shownFlow?: string;
 }
 
 /** One line of the diagram: what it stands for, how sprawlr knows, and the flows that travel it. */
-export function ConnectionPanel({ ix, from, to, edges, flows, onNode, onFlow, onClose, groupName }: Props) {
+export function ConnectionPanel({ ix, connection, env, onNode, onFlow, onClose, groupName, shownFlow }: Props) {
+  const { line, said, flows, onlyAllowedFor } = connection;
+  const others = flows.filter((f) => f.id !== shownFlow);
   const name = (id: string) => groupName(id) ?? (ix.byId.get(id) ? displayName(ix.byId.get(id)!) : id);
+  const end = (id: string) =>
+    ix.byId.has(id) ? (
+      <button className="linkish" onClick={() => onNode(id)}>
+        {name(id)}
+      </button>
+    ) : (
+      name(id)
+    );
+  // One connection reads as one sentence in the title; several are each said with how sprawlr knows them.
+  const one = said.length === 1 ? said[0] : null;
   return (
-    <aside className="panel connection" aria-label={`From ${name(from)} to ${name(to)}`}>
+    <aside className="panel connection" aria-label={`From ${name(line.from)} to ${name(line.to)}`}>
       <header className="panel__head">
         <div>
           <h2>
-            {ix.byId.has(from) ? (
-              <button className="linkish" onClick={() => onNode(from)}>
-                {name(from)}
-              </button>
+            {one ? (
+              <>
+                {end(one.from)} <span className="connection__verb">{one.verb}</span> {end(one.to)}
+              </>
             ) : (
-              name(from)
-            )}{" "}
-            →{" "}
-            {ix.byId.has(to) ? (
-              <button className="linkish" onClick={() => onNode(to)}>
-                {name(to)}
-              </button>
-            ) : (
-              name(to)
+              <>
+                {end(line.from)} → {end(line.to)}
+              </>
             )}
           </h2>
         </div>
-        <button className="panel__close" aria-label="Close" onClick={onClose}>
-          ×
-        </button>
+        {onClose && (
+          <button className="panel__close" aria-label="Close" onClick={onClose}>
+            ×
+          </button>
+        )}
       </header>
 
       <section>
         <h3>How sprawlr knows</h3>
-        <ul className="evidence">
-          {edges.map((e) => {
-            const s = strength(e);
-            return (
-              <li key={`${e.from}${e.kind}${e.to}`}>
+        {one ? (
+          <Evidence edge={one.edge} />
+        ) : (
+          <ul className="evidence">
+            {said.map((s) => (
+              <li key={`${s.edge.from}${s.edge.kind}${s.edge.to}`}>
                 <p>
-                  {name(e.from)} <strong>{EDGE_VERB[e.kind]}</strong> {name(e.to)}
+                  {name(s.from)} <strong>{s.verb}</strong> {name(s.to)}
                 </p>
-                <ul className="evidence__how">
-                  {e.evidence.map((v, i) => (
-                    <li key={i} className={v.kind === s ? "is-strongest" : undefined}>
-                      <span className={`chip chip--${v.kind}`}>{EVIDENCE_LABEL[v.kind]}</span> {evidenceSource(v.source)}
-                      {v.detail ? <span className="muted"> ({v.detail})</span> : null}
-                    </li>
-                  ))}
-                </ul>
+                <Evidence edge={s.edge} />
               </li>
-            );
-          })}
-        </ul>
-        {edges.every((e) => strength(e) === "permitted") && (
-          <p className="note">Only an IAM policy allows this. sprawlr sees nothing that configures it, and it wasn't seen in traffic: it may never happen.</p>
+            ))}
+          </ul>
         )}
+        {onlyAllowedFor &&
+          (flows.length > 0 ? (
+            <p className="note">
+              Only an IAM policy allows this. sprawlr can't see what {name(onlyAllowedFor)} does, so the flows it is part of follow what its policy lets it do.
+            </p>
+          ) : (
+            <p className="note">Only an IAM policy allows this. sprawlr sees nothing that configures it, and it wasn't seen in traffic: it may never happen.</p>
+          ))}
       </section>
 
-      {flows.length > 0 && (
+      {others.length > 0 && (
         <section>
-          <h3>Part of</h3>
-          <ul className="conns">
-            {flows.map((f) => (
+          <h3>{others.length < flows.length ? "Also part of" : "Part of"}</h3>
+          <ul className="plain">
+            {others.map((f) => (
               <li key={f.id}>
-                <button className="conn conn--flow" onClick={() => onFlow(f.id)}>
-                  <span className="conn__name">{f.name}</span>
+                <button className="linkish" onClick={() => onFlow(f.id)}>
+                  {flowLabel(f, env)}
                 </button>
               </li>
             ))}
@@ -85,5 +94,19 @@ export function ConnectionPanel({ ix, from, to, edges, flows, onNode, onFlow, on
         </section>
       )}
     </aside>
+  );
+}
+
+function Evidence({ edge }: { edge: ArchEdge }) {
+  const s = strength(edge);
+  return (
+    <ul className="evidence__how">
+      {edge.evidence.map((v, i) => (
+        <li key={i} className={v.kind === s ? "is-strongest" : undefined}>
+          <span className={`chip chip--${v.kind}`}>{EVIDENCE_LABEL[v.kind]}</span> {evidenceSource(v.source)}
+          {v.detail ? <span className="muted"> ({v.detail})</span> : null}
+        </li>
+      ))}
+    </ul>
   );
 }

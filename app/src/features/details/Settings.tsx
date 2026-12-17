@@ -1,10 +1,10 @@
 import { Fragment, useState } from "react";
-import { rawAttrs, settingsOf, type ArchNode } from "../../domain";
+import { displayName, rawAttrs, settingsOf, type ArchNode, type Index } from "../../domain";
 
 /** How a resource is set up, in words, with the attributes as read one click away. The panel folds it under Configuration. */
-export function Settings({ node }: { node: ArchNode }) {
+export function Settings({ ix, node }: { ix: Index; node: ArchNode }) {
   const [raw, setRaw] = useState(false);
-  const settings = settingsOf(node);
+  const settings = settingsOf(node, (id) => (ix.byId.get(id) ? displayName(ix.byId.get(id)!) : undefined));
   const attrs = Object.entries(rawAttrs(node));
   if (!settings.length && !attrs.length) return null;
   return (

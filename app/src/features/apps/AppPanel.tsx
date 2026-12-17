@@ -1,4 +1,4 @@
-import { fmtCount, type AppSummary, type Attention, type Flow } from "../../domain";
+import { flowLabel, overTitle, runsSaid, type AppSummary, type Attention, type AttentionItem, type Flow } from "../../domain";
 import { Dot } from "../../ui/Dot";
 
 interface Props {
@@ -6,12 +6,13 @@ interface Props {
   env: string | null;
   flows: Flow[];
   /** Red when a flow's caller sees errors, amber when they stay in the background: as in the rail. */
-  flowHealth: Map<string, "alarm" | "warning">;
+  /** Each flow's mark: as the most urgent item about it, said by their titles. */
+  flowHealth: Map<string, { tone: "alarm" | "warning"; said: string }>;
   attention: Attention;
   /** Code can be written for an app; absent when this build can't. */
   onCode?: () => void;
   onFlow: (id: string) => void;
-  onItem: (open: { flow: string } | { node: string }) => void;
+  onItem: (open: AttentionItem["open"]) => void;
   onHover: (nodes: string[] | null) => void;
   /** Open What needs attention for the app. */
   onAttention: () => void;
@@ -48,13 +49,13 @@ export function AppPanel({ app, env, flows, flowHealth, attention, onCode, onFlo
                   <span className="conn__name">
                     {flowHealth.has(f.id) && (
                       <Dot
-                        tone={flowHealth.get(f.id)!}
-                        label={`${fmtCount(f.errors_24h)} errors a day${flowHealth.get(f.id) === "alarm" ? ", the caller sees some" : ", in the background"}`}
+                        tone={flowHealth.get(f.id)!.tone}
+                        label={flowHealth.get(f.id)!.said}
                       />
                     )}{" "}
-                    {f.name}
+                    {flowLabel(f, env)}
                   </span>
-                  {f.runs_24h !== null && <span className="muted">{fmtCount(f.runs_24h)}/day</span>}
+                  {f.runs_24h !== null && <span className="muted">{runsSaid(f)}</span>}
                 </button>
               </li>
             ))}
@@ -78,7 +79,7 @@ export function AppPanel({ app, env, flows, flowHealth, attention, onCode, onFlo
                   onFocus={() => onHover(x.nodes)}
                   onBlur={() => onHover(null)}
                 >
-                  <span className="insight__about">{x.about}</span>
+                  {overTitle(x) && <span className="insight__about">{overTitle(x)}</span>}
                   <strong>{x.title}</strong>
                 </button>
               </li>

@@ -5,7 +5,8 @@ import react from "@vitejs/plugin-react";
 export default defineConfig({
   plugins: [react()],
   clearScreen: false,
-  server: { port: 5173, strictPort: true },
+  // The example design is read from examples/demo-design, outside the app.
+  server: { port: 5173, strictPort: true, fs: { allow: [".", "../examples/demo-design"] } },
   envPrefix: ["VITE_", "TAURI_"],
   build: {
     target: "es2022",

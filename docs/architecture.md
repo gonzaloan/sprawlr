@@ -20,12 +20,14 @@ flowchart LR
     docs["sprawlr-docs\nMarkdown + Mermaid"]
   end
   iac["sprawlr-iac\nTerraform + CloudFormation"]
+  wasm["sprawlr-wasm\nthe design generator in the browser"]
   cli --> app
   desk --> app
   mcp --> app
   app --> dom
   app --> iac
   iac --> dom
+  wasm --> iac
   aws -. implements .-> app
   fs -. implements .-> app
   demo -. implements .-> app
@@ -46,6 +48,7 @@ Arrows point inwards. Each crate may depend only on what is listed:
 | `sprawlr-docs` | adapter (presentation) | `sprawlr-domain` | I/O |
 | `sprawlr-aws` | adapter (driven) | `sprawlr-app`, `sprawlr-iac`, `sprawlr-domain`, AWS SDKs | `sprawlr-fs`, drivers |
 | `sprawlr-fs` | adapter (driven) | `sprawlr-app`, `sprawlr-docs`, `sprawlr-iac`, `sprawlr-domain` | AWS SDKs |
+| `sprawlr-wasm` | driver (the web demo's design generator, compiled to WebAssembly) | `sprawlr-iac`, `serde`, `serde_json` | `sprawlr-app`, I/O, wasm-bindgen (three plain exports, JSON in and out) |
 | `sprawlr-cli`, `sprawlr-mcp`, `app/src-tauri` | drivers | everything above | business rules (they wire, parse and print) |
 
 Cargo enforces most of this: a crate cannot use what it does not list. Reviews enforce the rest (no rules in drivers, no I/O in the domain).

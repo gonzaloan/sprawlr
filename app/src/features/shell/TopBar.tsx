@@ -1,6 +1,6 @@
 import { useRef, type ReactNode } from "react";
 import type { Index } from "../../domain";
-import { LINKS } from "../../platform";
+import { LINKS, useBackend } from "../../platform";
 import { Find } from "../navigation/Find";
 import { Menu } from "./Menu";
 
@@ -19,6 +19,8 @@ interface Props {
   onBack: () => void;
   onForward: () => void;
   onFind: (id: string) => void;
+  /** Whether a resource has a tile on the diagram shown: Find says so of those that don't. */
+  drawn: (id: string) => boolean;
   envs: string[];
   env: string | null;
   onEnv: (e: string | null) => void;
@@ -32,7 +34,28 @@ interface Props {
 }
 
 export function TopBar(p: Props) {
-  const { ix, source, scan, demo, canScan, canBack, canForward, onBack, onForward, onFind, envs, env, onEnv, attention, attentionOn, onAttention, exports, designing } = p;
+  const {
+    ix,
+    source,
+    scan,
+    demo,
+    canScan,
+    canBack,
+    canForward,
+    onBack,
+    onForward,
+    onFind,
+    drawn,
+    envs,
+    env,
+    onEnv,
+    attention,
+    attentionOn,
+    onAttention,
+    exports,
+    designing,
+  } = p;
+  const backend = useBackend();
   const account = useRef<HTMLDetailsElement>(null);
   return (
     <header className="top">
@@ -49,21 +72,50 @@ export function TopBar(p: Props) {
         {scan}
       </Menu>
 
-      <div className="top__history">
-        <button className="iconbtn" aria-label="Back" title="Back (⌘[)" disabled={!canBack} onClick={onBack}>
-          ‹
-        </button>
-        <button className="iconbtn" aria-label="Forward" title="Forward (⌘])" disabled={!canForward} onClick={onForward}>
-          ›
-        </button>
+      {/* A browser has its own Back and Forward; the desktop app's window doesn't. */}
+      {backend.can.historyKeys && (
+        <div className="top__history">
+          <button
+            className="iconbtn"
+            aria-label="Back"
+            title="Back (⌘[)"
+            disabled={!canBack}
+            onClick={onBack}
+          >
+            ‹
+          </button>
+          <button
+            className="iconbtn"
+            aria-label="Forward"
+            title="Forward (⌘])"
+            disabled={!canForward}
+            onClick={onForward}
+          >
+            ›
+          </button>
+        </div>
+      )}
+
+      <div className="top__find">
+        {!designing && <Find ix={ix} env={env} drawn={drawn} onPick={onFind} />}
       </div>
 
-      <div className="top__find">{!designing && <Find ix={ix} onPick={onFind} />}</div>
-
       {!designing && envs.length > 0 && (
-        <div className="seg" role="radiogroup" aria-label="Environment" title="From Environment tags, stack names and resource names">
-          {[null, ...envs].map((e) => (
-            <button key={e ?? "all"} role="radio" aria-checked={env === e} className={env === e ? "is-on" : undefined} onClick={() => onEnv(e)}>
+        <div
+          className="seg"
+          role="radiogroup"
+          aria-label="Environment"
+          title="From Environment tags, stack names and resource names"
+        >
+          {/* Every environment at once isn't a choice: it doubles the diagram. It shows only when Find or a link needs it. */}
+          {(env === null ? [null, ...envs] : envs).map((e) => (
+            <button
+              key={e ?? "all"}
+              role="radio"
+              aria-checked={env === e}
+              className={env === e ? "is-on" : undefined}
+              onClick={() => onEnv(e)}
+            >
               {e ?? "All"}
             </button>
           ))}
@@ -73,18 +125,36 @@ export function TopBar(p: Props) {
       <div className="top__end">
         {demo &&
           (canScan ? (
-            <button className="btn btn--small top__get" onClick={() => account.current && (account.current.open = true)}>
+            <button
+              className="btn btn--small top__get"
+              onClick={() => account.current && (account.current.open = true)}
+            >
               Scan your account
             </button>
           ) : (
-            <a className="btn btn--small top__get" href={LINKS.releases} target="_blank" rel="noreferrer">
-              Map your own account
+            <a
+              className="btn btn--small top__get"
+              href={LINKS.releases}
+              target="_blank"
+              rel="noreferrer"
+            >
+              <span className="top__long">Map your own account</span>
+              <span className="top__short" aria-hidden="true">
+                Your account
+              </span>
             </a>
           ))}
         {!designing && (
           <>
-            <button className={`btn btn--small top__attention${attentionOn ? " is-on" : ""}`} aria-pressed={attentionOn} onClick={onAttention}>
-              What needs attention
+            <button
+              className={`btn btn--small top__attention${attentionOn ? " is-on" : attention > 0 ? " is-alarm" : ""}`}
+              aria-pressed={attentionOn}
+              onClick={onAttention}
+            >
+              <span className="top__long">What needs attention</span>
+              <span className="top__short" aria-hidden="true">
+                Attention
+              </span>
               {attention > 0 && (
                 <span className="count" title={`${attention} to act on now`}>
                   {attention}

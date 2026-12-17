@@ -79,7 +79,7 @@ pub fn supported(from: Kind, verb: Verb, to: Kind) -> Result<(), &'static str> {
         | (EventBus, DeliversTo, LambdaFunction) => Ok(()),
         (HttpApi, _, _) => Err("An API routes requests to a Lambda function."),
         (LambdaFunction, _, _) => {
-            Err("A function invokes functions, reads and writes tables and buckets, and publishes to queues, topics and buses.")
+            Err("A function invokes functions, reads and writes tables and buckets, sends to queues, and publishes to topics and buses.")
         }
         (SqsQueue | SnsTopic | EventBus, _, _) => {
             Err("A queue delivers to a function; a topic to a function or a queue; a bus to a function.")
@@ -104,8 +104,7 @@ pub fn check(design: &Design) -> Result<(), String> {
             return Err(format!("Two components share the id {}: each needs its own.", c.id));
         }
         name_rule(c)?;
-        // `orders-api` and `orders_api` would be the same name in the code.
-        if !names.insert(c.name.to_ascii_lowercase().replace('_', "-")) {
+        if !names.insert(code_name(&c.name)) {
             return Err(format!("Two components are named {}: each needs its own name.", c.name));
         }
     }
@@ -235,6 +234,11 @@ fn fits_name(name: &str, min: usize) -> bool {
         && name.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
 }
 
+/// A name as the code sees it: `orders-api`, `Orders_API` and `orders_api` are the same one.
+fn code_name(name: &str) -> String {
+    name.to_ascii_lowercase().replace('_', "-")
+}
+
 fn name_rule(c: &Component) -> Result<(), String> {
     let min = if c.kind == Kind::DynamoTable { 3 } else { 1 };
     if fits_name(&c.name, min) {
@@ -258,22 +262,17 @@ fn is_region(r: &str) -> bool {
         && last.chars().all(|c| c.is_ascii_digit())
 }
 
-/// `aws`, or the partition of the GovCloud and China regions.
-fn partition(region: &str) -> &'static str {
-    if region.starts_with("us-gov-") {
-        "aws-us-gov"
-    } else if region.starts_with("cn-") {
-        "aws-cn"
-    } else {
-        "aws"
-    }
-}
-
 /// What the drawing doesn't say, chosen for the person and listed in the README.
 const RUNTIME: &str = "nodejs22.x";
 const RUNTIME_SAID: &str = "Node.js 22";
 const TIMEOUT_SECONDS: u64 = 10;
 const BATCH_SIZE: u64 = 10;
+/// AWS: a queue a function takes from hides a message at least six times the function's timeout.
+const VISIBILITY_SECONDS: u64 = 6 * TIMEOUT_SECONDS;
+/// Tries before a message moves to its dead-letter queue: AWS suggests at least 5 for a function.
+const MAX_RECEIVES: u64 = 5;
+/// How long a dead-letter queue keeps a message: the longest AWS allows, 14 days.
+const DLQ_RETENTION_SECONDS: u64 = 14 * 24 * 60 * 60;
 const TABLE_KEY: &str = "id";
 const STUB: &str =
     "exports.handler = async (event) => {\n  console.log(JSON.stringify(event));\n  return { statusCode: 200, body: \"ok\" };\n};\n";
@@ -281,7 +280,7 @@ const STUB: &str =
 const EVENT_SOURCE: &str = "EVENT_SOURCE";
 
 fn basic_logs(region: &str) -> String {
-    format!("arn:{}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole", partition(region))
+    format!("arn:{}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole", naming::partition(region))
 }
 
 fn s(v: &str) -> Val {
@@ -322,13 +321,15 @@ fn variable(name: &str, suffix: &str) -> String {
     }
 }
 
-/// How a connection reads: "routes to", "delivers to".
-fn said(verb: Verb) -> &'static str {
+/// How a connection reads: "routes to", "delivers to". A function sends to a queue, as SQS says, and
+/// publishes to a topic or a bus.
+fn said(verb: Verb, to: Kind) -> &'static str {
     match verb {
         Verb::RoutesTo => "routes to",
         Verb::Invokes => "invokes",
         Verb::Reads => "reads",
         Verb::Writes => "writes",
+        Verb::Publishes if to == Kind::SqsQueue => "sends to",
         Verb::Publishes => "publishes to",
         Verb::DeliversTo => "delivers to",
     }
@@ -418,6 +419,31 @@ impl Builder<'_> {
         self.reference(target, Attr::ReadOnly("Arn".into()))
     }
 
+    /// `base`, or `base-2`, `base-3`… when a component drawn or a resource added has it, written any way.
+    fn free_name(&self, base: &str) -> String {
+        let taken = |n: &str| {
+            let n = code_name(n);
+            self.design.components.iter().any(|c| code_name(&c.name) == n) || self.export.resources.iter().any(|r| code_name(&r.name) == n)
+        };
+        if !taken(base) {
+            return base.to_string();
+        }
+        (2..).map(|i| format!("{base}-{i}")).find(|n| !taken(n)).unwrap_or_default()
+    }
+
+    /// What a queue fails to deliver goes to a dead-letter queue of its own (its redrive policy),
+    /// and a message stays hidden while the function runs (its visibility timeout), so it isn't handed out twice.
+    fn add_dead_letter_queue(&mut self, queue: usize, queue_name: &str) {
+        let connection_reason =
+            self.reason.replace(format!("What {queue_name} fails to deliver {MAX_RECEIVES} times is kept here for 14 days"));
+        let name = self.free_name(&format!("{queue_name}-dlq"));
+        let dlq = self.add(&name, "AWS::SQS::Queue", vec![("MessageRetentionPeriod", num(DLQ_RETENTION_SECONDS))]);
+        self.reason = connection_reason;
+        let target = self.arn(dlq);
+        self.set(queue, "VisibilityTimeout", num(VISIBILITY_SECONDS));
+        self.set(queue, "RedrivePolicy", obj(Shape::Json, vec![("deadLetterTargetArn", target), ("maxReceiveCount", num(MAX_RECEIVES))]));
+    }
+
     fn set(&mut self, at: usize, property: &str, v: Val) {
         self.export.resources[at].properties.insert(property.to_string(), v);
     }
@@ -486,7 +512,6 @@ fn build(design: &Design, date: &str) -> Built {
                     &c.name,
                     "AWS::Lambda::Function",
                     vec![
-                        ("FunctionName", s(&c.name)),
                         ("Runtime", s(RUNTIME)),
                         ("Handler", s("index.handler")),
                         ("Timeout", num(TIMEOUT_SECONDS)),
@@ -495,14 +520,15 @@ fn build(design: &Design, date: &str) -> Built {
                     ],
                 )
             }
-            Kind::SqsQueue => b.add(&c.name, "AWS::SQS::Queue", vec![("QueueName", s(&c.name))]),
-            Kind::SnsTopic => b.add(&c.name, "AWS::SNS::Topic", vec![("TopicName", s(&c.name))]),
+            // AWS names functions, queues, topics and tables, as it does buckets: two stacks of the
+            // same design (dev and prod) never collide, and each finds the others in its variables.
+            Kind::SqsQueue => b.add(&c.name, "AWS::SQS::Queue", vec![]),
+            Kind::SnsTopic => b.add(&c.name, "AWS::SNS::Topic", vec![]),
             Kind::EventBus => b.add(&c.name, "AWS::Events::EventBus", vec![("Name", s(&c.name))]),
             Kind::DynamoTable => b.add(
                 &c.name,
                 "AWS::DynamoDB::Table",
                 vec![
-                    ("TableName", s(&c.name)),
                     ("BillingMode", s("PAY_PER_REQUEST")),
                     (
                         "AttributeDefinitions",
@@ -531,6 +557,7 @@ fn build(design: &Design, date: &str) -> Built {
     // Queue id → the topics that deliver to it.
     let mut senders: BTreeMap<String, Vec<(String, Val)>> = BTreeMap::new();
     let (mut open_rules, mut narrow_rules) = (false, false);
+    let mut dead_lettered: BTreeSet<String> = BTreeSet::new();
     for conn in &design.connections {
         let (Some(&from_kind), Some(&to_kind)) = (kind.get(conn.from.as_str()), kind.get(conn.to.as_str())) else { continue };
         if supported(from_kind, conn.verb, to_kind).is_err() {
@@ -539,7 +566,7 @@ fn build(design: &Design, date: &str) -> Built {
         let from = b.at[&conn.from];
         let to = b.at[&conn.to];
         let (from_name, to_name) = (name_in(design, &conn.from), name_in(design, &conn.to));
-        b.reason = Some(format!("{from_name} {} {to_name}", said(conn.verb)));
+        b.reason = Some(format!("{from_name} {} {to_name}", said(conn.verb, to_kind)));
         match (from_kind, conn.verb, to_kind) {
             (Kind::HttpApi, _, Kind::LambdaFunction) => {
                 // Quick create: the API sends every route to the function.
@@ -550,7 +577,11 @@ fn build(design: &Design, date: &str) -> Built {
                 // This API, and no other, may invoke it.
                 let account = Val::Account(Reference { target: to, attr: Attr::ReadOnly("Arn".into()), literal: to_name.clone() });
                 let source = Val::Join(vec![
-                    s(&format!("arn:{}:execute-api:{}:", partition(&design.region), design.region)),
+                    s("arn:"),
+                    Val::Partition,
+                    s(":execute-api:"),
+                    Val::Region,
+                    s(":"),
                     account,
                     s(":"),
                     b.reference(from, Attr::Primary("ApiId".into())),
@@ -617,6 +648,9 @@ fn build(design: &Design, date: &str) -> Built {
                 }
             }
             (Kind::SqsQueue, _, _) => {
+                if dead_lettered.insert(conn.from.clone()) {
+                    b.add_dead_letter_queue(from, &from_name);
+                }
                 let (source, fname) = (b.arn(from), b.reference(to, Attr::Primary("FunctionName".into())));
                 b.add(
                     &format!("{from_name}-to-{to_name}"),
@@ -764,11 +798,14 @@ fn decisions(e: &Export, open_rules: bool, narrow_rules: bool) -> Vec<String> {
     if has("AWS::DynamoDB::Table") {
         out.push(format!("Each table's key is `{TABLE_KEY}`, a string, and the table bills per request (on demand)."));
     }
-    if has("AWS::S3::Bucket") {
-        out.push("AWS names each bucket, since bucket names are global: functions find it in their variables.".into());
+    if ["AWS::Lambda::Function", "AWS::SQS::Queue", "AWS::SNS::Topic", "AWS::DynamoDB::Table", "AWS::S3::Bucket"].iter().any(|t| has(t)) {
+        out.push("AWS names each function, queue, topic, table and bucket, so the same code deploys twice in one account (dev and prod): functions find the others in their variables.".into());
     }
     if has("AWS::Lambda::EventSourceMapping") {
         out.push(format!("A queue hands its function up to {BATCH_SIZE} messages at a time."));
+        out.push(format!(
+            "A queue's visibility timeout is {VISIBILITY_SECONDS} seconds (six times its function's timeout, as AWS recommends), and its redrive policy moves a message to its own dead-letter queue after {MAX_RECEIVES} failed tries, where it is kept for 14 days."
+        ));
     }
     if narrow_rules {
         out.push(format!("A rule takes only the events of the other functions drawn publishing to its bus: each sets `Source` to its `{EVENT_SOURCE}` variable."));
@@ -777,7 +814,7 @@ fn decisions(e: &Export, open_rules: bool, narrow_rules: bool) -> Vec<String> {
         out.push("A rule on a bus no drawn function publishes to takes every event on it: narrow its `EventPattern` to what its function handles.".into());
     }
     if has("AWS::DynamoDB::Table") || has("AWS::S3::Bucket") {
-        out.push("In CloudFormation, tables and buckets have `DeletionPolicy: Retain`: deleting the stack keeps them and their data, and deploying again finds their names taken until you delete them. `terraform destroy` deletes them (a bucket only once it is empty).".into());
+        out.push("In CloudFormation, tables and buckets have `DeletionPolicy: Retain`: deleting the stack keeps them and their data. `terraform destroy` deletes them (a bucket only once it is empty).".into());
     }
     out
 }
@@ -789,8 +826,7 @@ fn readme(design: &Design, built: &Built) -> CodeFile {
     let mut s = format!("# Code for {}\n\n", design.name);
     let _ = writeln!(
         s,
-        "Generated by sprawlr on {} from a design ([design.json](design.json)): {} components drawn, {} resources in {}. Use the Terraform or the CloudFormation, not both.\n",
-        e.date,
+        "Generated by sprawlr from a design ([design.json](design.json)): {} components drawn, {} resources in {}. Use the Terraform or the CloudFormation, not both.\n",
         design.components.len(),
         e.resources.len(),
         design.region
@@ -820,7 +856,7 @@ fn readme(design: &Design, built: &Built) -> CodeFile {
     }
     let _ = write!(
         s,
-        "\n## Deploy with Terraform\n\n```bash\ncd terraform\nterraform init\nterraform apply\n```\n\n## Deploy with CloudFormation\n\n```bash\naws cloudformation deploy --stack-name {group} --template-file cloudformation/{group}.json --capabilities CAPABILITY_IAM --region {}\n```\n",
+        "\n## Deploy with Terraform\n\nThe Terraform uses the `awscc` provider, not `aws`: it creates each resource through AWS Cloud Control with the same properties as the CloudFormation, so both say the same.\n\n```bash\ncd terraform\nterraform init\nterraform apply\n```\n\n## Deploy with CloudFormation\n\n```bash\naws cloudformation deploy --stack-name {group} --template-file cloudformation/{group}.json --capabilities CAPABILITY_IAM --region {}\n```\n",
         design.region
     );
     if !e.outputs.is_empty() {
@@ -843,6 +879,14 @@ pub fn code(design: &Design, date: &str) -> (Vec<CodeFile>, Export) {
     (files, built.export)
 }
 
+/// The code a drawing implies, checked first: what to change when it can't be written. What the
+/// desktop app, the CLI and the web demo's generator all call.
+pub fn write(design: &Design, date: &str) -> Result<(Vec<CodeFile>, crate::Summary), String> {
+    check(design)?;
+    let (files, export) = code(design, date);
+    Ok((files, crate::summary(&export)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -853,6 +897,45 @@ mod tests {
     fn link(from: &str, verb: Verb, to: &str) -> Connection {
         Connection { from: from.into(), to: to.into(), verb }
     }
+    #[test]
+    fn write_checks_the_drawing_before_writing_its_code() {
+        let (files, summary) = write(&orders(), "2026-12-15").unwrap();
+        assert!(files.iter().any(|f| f.path == "README.md"));
+        assert!(summary.resources > 0);
+        let mut broken = orders();
+        broken.connections.push(link("nope", Verb::Invokes, "nope"));
+        assert!(write(&broken, "2026-12-15").is_err());
+    }
+
+    #[test]
+    fn aws_names_what_would_collide_so_the_design_deploys_twice_in_one_account() {
+        let e = plan_design(&orders(), "x");
+        for (name, property) in [
+            ("create-order", "FunctionName"),
+            ("orders", "TableName"),
+            ("emails", "QueueName"),
+            ("emails-dlq", "QueueName"),
+            ("order-events", "TopicName"),
+        ] {
+            assert!(!find(&e, name).properties.contains_key(property), "{name} sets {property}");
+        }
+    }
+
+    #[test]
+    fn the_same_design_writes_the_same_files_any_day() {
+        assert_eq!(files(&orders(), "2026-11-28"), files(&orders(), "2027-01-01"));
+    }
+
+    #[test]
+    fn the_api_may_invoke_its_function_in_the_region_the_stack_is_deployed_to() {
+        let cfn = file(&files(&orders(), "x"), "cloudformation/orders.json").to_string();
+        assert!(cfn.contains(r#"{"Ref":"AWS::Region"}"#) || cfn.contains(r#""Ref": "AWS::Region""#), "{cfn}");
+        assert!(!cfn.contains("execute-api:us-east-1"));
+        assert!(cfn.contains("AWS::Partition"), "the partition follows the region it is deployed to");
+        let tf = file(&files(&orders(), "x"), "terraform/orders.tf").to_string();
+        assert!(tf.contains("\"arn:aws:execute-api:us-east-1:${split("), "{tf}");
+    }
+
     fn orders() -> Design {
         Design {
             name: "orders".into(),
@@ -899,6 +982,13 @@ mod tests {
         d.components.extend([c("orders-bus", Kind::EventBus), c("audit", Kind::LambdaFunction)]);
         d.connections.extend([link("create-order", Verb::Publishes, "orders-bus"), link("orders-bus", Verb::DeliversTo, "audit")]);
         d
+    }
+
+    #[test]
+    fn a_function_sends_to_a_queue_and_publishes_to_a_topic_as_aws_says() {
+        assert_eq!(said(Verb::Publishes, Kind::SqsQueue), "sends to");
+        assert_eq!(said(Verb::Publishes, Kind::SnsTopic), "publishes to");
+        assert_eq!(said(Verb::Publishes, Kind::EventBus), "publishes to");
     }
 
     #[test]
@@ -1012,6 +1102,55 @@ mod tests {
     }
 
     #[test]
+    fn a_queue_that_delivers_to_a_function_keeps_what_fails_and_waits_out_the_function() {
+        let e = plan_design(&orders(), "2026-11-28");
+        let queue = &find(&e, "emails").properties;
+        // AWS: at least six times the function's timeout, so a message isn't handed out again mid-run.
+        assert_eq!(queue["VisibilityTimeout"], num(6 * TIMEOUT_SECONDS));
+        let Val::Obj(Shape::Json, redrive) = &queue["RedrivePolicy"] else { panic!("{:?}", queue.get("RedrivePolicy")) };
+        assert_eq!(redrive["maxReceiveCount"], num(5));
+        let dlq = e.resources.iter().position(|r| r.name == "emails-dlq").expect("a dead-letter queue");
+        assert_eq!(e.resources[dlq].type_name, "AWS::SQS::Queue");
+        // A standard queue counts a message's age from when it was first sent: the longest AWS keeps it.
+        assert_eq!(e.resources[dlq].properties["MessageRetentionPeriod"], num(14 * 24 * 60 * 60));
+        assert!(matches!(&redrive["deadLetterTargetArn"], Val::Ref(r) if r.target == dlq));
+        // A queue nothing takes from has nothing to retry.
+        let mut d = orders();
+        d.connections.retain(|l| l.from != "emails");
+        let quiet = plan_design(&d, "2026-11-28");
+        assert!(!find(&quiet, "emails").properties.contains_key("RedrivePolicy"));
+        assert!(quiet.resources.iter().all(|r| r.name != "emails-dlq"));
+        let readme = file(&files(&orders(), "2026-11-28"), "README.md").to_string();
+        assert!(readme.contains("dead-letter queue"), "{readme}");
+        assert!(readme.contains("uses the `awscc` provider, not `aws`"), "{readme}");
+    }
+
+    #[test]
+    fn a_dead_letter_queue_never_takes_a_name_drawn() {
+        let mut d = orders();
+        d.components.push(c("emails-dlq", Kind::SqsQueue));
+        let e = plan_design(&d, "2026-11-28");
+        assert_eq!(e.resources.iter().filter(|r| r.type_name == "AWS::SQS::Queue" && r.name.starts_with("emails-dlq")).count(), 2);
+        assert!(e.resources.iter().any(|r| r.name == "emails-dlq-2"));
+        // Written another way, it would still be the same name in the code.
+        let mut d = orders();
+        d.components.push(c("Emails_DLQ", Kind::SqsQueue));
+        assert!(plan_design(&d, "2026-11-28").resources.iter().any(|r| r.name == "emails-dlq-2"));
+    }
+
+    #[test]
+    fn a_queue_that_delivers_to_two_functions_keeps_what_fails_in_one_dead_letter_queue() {
+        let mut d = orders();
+        d.components.push(c("log-email", Kind::LambdaFunction));
+        d.connections.push(link("emails", Verb::DeliversTo, "log-email"));
+        let e = plan_design(&d, "2026-11-28");
+        let dlqs: Vec<usize> = e.resources.iter().enumerate().filter(|(_, r)| r.name.starts_with("emails-dlq")).map(|(i, _)| i).collect();
+        assert_eq!(dlqs.iter().map(|&i| e.resources[i].name.as_str()).collect::<Vec<_>>(), vec!["emails-dlq"]);
+        let Val::Obj(Shape::Json, redrive) = &find(&e, "emails").properties["RedrivePolicy"] else { panic!() };
+        assert!(matches!(&redrive["deadLetterTargetArn"], Val::Ref(r) if r.target == dlqs[0]));
+    }
+
+    #[test]
     fn a_topic_delivers_to_a_queue_that_lets_only_that_topic_in() {
         let e = plan_design(&orders(), "2026-11-28");
         assert_eq!(find(&e, "order-events-to-emails").properties["Protocol"], s("sqs"));
@@ -1078,7 +1217,7 @@ mod tests {
         assert!(tf.contains("awscc_dynamodb_table.orders.arn"));
         let cfn = file(&f, "cloudformation/orders.json");
         assert!(cfn.contains("\"Fn::GetAtt\""));
-        assert!(cfn.contains("written by sprawlr on 2026-11-28 from a design."));
+        assert!(cfn.contains("written by sprawlr from a design."));
     }
 
     #[test]

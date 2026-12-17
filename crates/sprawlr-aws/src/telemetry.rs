@@ -173,14 +173,14 @@ pub fn specs_for(n: &Node) -> Vec<Spec> {
         NodeKind::RdsCluster => (
             vec![
                 spec("cpu", "CPU", "AWS/RDS", "CPUUtilization", "Average", "%"),
-                spec("connections", "Connections", "AWS/RDS", "DatabaseConnections", "Average", "count"),
+                spec("connections", "Database connections", "AWS/RDS", "DatabaseConnections", "Average", "count"),
             ],
             vec![("DBClusterIdentifier", n.name.clone())],
         ),
         NodeKind::RdsInstance => (
             vec![
                 spec("cpu", "CPU", "AWS/RDS", "CPUUtilization", "Average", "%"),
-                spec("connections", "Connections", "AWS/RDS", "DatabaseConnections", "Average", "count"),
+                spec("connections", "Database connections", "AWS/RDS", "DatabaseConnections", "Average", "count"),
             ],
             vec![("DBInstanceIdentifier", n.name.clone())],
         ),

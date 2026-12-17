@@ -38,9 +38,11 @@ export function timeAgo(iso: string, now: Date): string {
   return `${Math.floor(min / 1440)} days ago`;
 }
 
-/** "$37" style, as the briefing prints it. */
+/** "$37", or "$3.65" under ten dollars: one way everywhere, so a list and its detail agree. */
 export function monthlyCost(usd: number): string {
-  return `$${usd.toFixed(0)}`;
+  const cents = Math.round(usd * 100) / 100;
+  if (usd > 0 && cents === 0) return "under $0.01";
+  return `$${cents.toFixed(cents < 10 ? 2 : 0)}`;
 }
 
 /** The note for a snapshot whose error patterns are older than its health, if any. */

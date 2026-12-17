@@ -47,7 +47,14 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: app/package-lock.json
+      # The web demo's design generator: built here so the test with the real module runs, and a
+      # dependency that doesn't compile to WebAssembly fails the pull request, not the deploy.
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
       - run: npm ci
+      - run: npm run wasm
       - run: npm run typecheck
       - run: npm test
       - run: npm run build

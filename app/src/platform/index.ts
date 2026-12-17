@@ -11,10 +11,10 @@ import { webBackend } from "./web";
 export type { Backend, DesignCode, Every, RefreshState, ScanRequest, Settings, SettingsInput } from "./backend";
 export { download } from "./web";
 
-/** Where the web demo sends people: the demo's pages and an example design's code as the desktop app writes them, and the installers. */
+/** Where the web demo sends people: the demo's pages and code as the desktop app writes them, and the installers. */
 export const LINKS = {
   demoDocs: "https://github.com/gonzaloan/sprawlr/tree/main/examples/demo-architecture",
-  demoDesign: "https://github.com/gonzaloan/sprawlr/tree/main/examples/demo-design",
+  demoExport: "https://github.com/gonzaloan/sprawlr/tree/main/examples/demo-export",
   releases: "https://github.com/gonzaloan/sprawlr/releases/latest",
 };
 

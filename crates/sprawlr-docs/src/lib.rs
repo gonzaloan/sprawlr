@@ -956,7 +956,7 @@ mod tests {
     fn docs() -> Vec<DocFile> {
         let mut g = demo_graph();
         infer(&mut g);
-        let f = findings(&g);
+        let f = findings(&g, sprawlr_domain::fixtures::READ_AT.parse().unwrap());
         generate(&g, &f, "2026-11-24")
     }
 

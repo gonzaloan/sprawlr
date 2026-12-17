@@ -1,16 +1,20 @@
-import { Fragment } from "react";
-import { monthlyCost, sinceLabel, type Attention, type AttentionItem, type Changes, type Index, type Priority } from "../../domain";
+import { Fragment, useLayoutEffect, useRef, type FocusEvent } from "react";
+import { monthlyCost, overTitle, sinceLabel, timeAgo, type Attention, type AttentionItem, type Changes, type Index, type Priority } from "../../domain";
 import { ChangesCard } from "../changes/ChangesCard";
+import { leaveList, listLeftAt } from "./listPlace";
 
 interface Props {
   ix: Index;
   attention: Attention;
   /** "prod", "checkout in prod", "the whole account"… */
   scope: string;
+  /** Set when the list is an app's: what is unused belongs to no app, so it is counted here instead. */
+  cleanupIn?: string;
   /** What changed since the previous scan, when known. */
   changes?: Changes | null;
   onNode: (id: string) => void;
-  onFlow: (id: string) => void;
+  /** A flow, with the component to select in it, if any. */
+  onFlow: (id: string, node?: string) => void;
   onCleanup: () => void;
   onClose: () => void;
   /** The components an item is about, while the pointer is on it. */
@@ -20,20 +24,35 @@ interface Props {
 const HEADING: Record<Priority, string> = { high: "Act now", medium: "Plan for it", low: "Good to know" };
 
 /** What deserves attention here, most urgent first; each item opens what it is about. */
-export function Briefing({ ix, attention, scope, changes, onNode, onFlow, onCleanup, onClose, onHover }: Props) {
-  const open = (x: AttentionItem) => ("flow" in x.open ? onFlow(x.open.flow) : onNode(x.open.node));
+export function Briefing({ ix, attention, scope, cleanupIn, changes, onNode, onFlow, onCleanup, onClose, onHover }: Props) {
+  const list = useRef<HTMLElement>(null);
+  const back = listLeftAt(ix, scope);
+  const leave = (key: string) => leaveList(ix, scope, { top: list.current?.scrollTop ?? 0, key });
+  // Only on arriving: open, the list keeps its own place, and switching environment leaves the focus where it is.
+  useLayoutEffect(() => {
+    if (!back || !list.current) return;
+    list.current.scrollTop = back.top;
+    list.current.querySelector<HTMLElement>(`[data-key="${CSS.escape(back.key)}"]`)?.focus({ preventScroll: true });
+  }, []);
+  const open = (x: AttentionItem) => {
+    leave(x.key);
+    return "flow" in x.open ? onFlow(x.open.flow, x.open.node) : onNode(x.open.node);
+  };
   const group = (p: Priority) => attention.items.filter((x) => x.priority === p);
+  // A click focuses too; only a keyboard's focus lights what an item is about, as the pointer does.
+  const focused = (x: AttentionItem) => (e: FocusEvent<HTMLElement>) => e.currentTarget.matches(":focus-visible") && onHover(x.nodes);
   const item = (x: AttentionItem) => (
     <li key={x.key}>
       <button
         className={`insight insight--${x.priority}`}
+        data-key={x.key}
         onClick={() => open(x)}
         onMouseEnter={() => onHover(x.nodes)}
         onMouseLeave={() => onHover(null)}
-        onFocus={() => onHover(x.nodes)}
+        onFocus={focused(x)}
         onBlur={() => onHover(null)}
       >
-        <span className="insight__about">{x.about}</span>
+        {overTitle(x) && <span className="insight__about">{overTitle(x)}</span>}
         <strong>{x.title}</strong>
         <span className="insight__detail">{x.detail}</span>
         {x.action && <span className="insight__action">{x.action}</span>}
@@ -42,8 +61,15 @@ export function Briefing({ ix, attention, scope, changes, onNode, onFlow, onClea
   );
 
   const cleanup = attention.cleanup.count > 0 && (
-    <button className="brief-card" onClick={onCleanup}>
-      <span className="brief-card__eyebrow">Probably not needed</span>
+    <button
+      className="brief-card"
+      data-key="cleanup"
+      onClick={() => {
+        leave("cleanup");
+        onCleanup();
+      }}
+    >
+      <span className="brief-card__eyebrow">Probably not needed{cleanupIn ? ` in ${cleanupIn}` : ""}</span>
       <strong>
         {attention.cleanup.count} {attention.cleanup.count === 1 ? "resource" : "resources"}
         {attention.cleanup.monthly > 0 ? `, about ${monthlyCost(attention.cleanup.monthly)} a month` : ""}
@@ -53,7 +79,7 @@ export function Briefing({ ix, attention, scope, changes, onNode, onFlow, onClea
   );
 
   return (
-    <aside className="panel briefing" aria-label="What needs attention">
+    <aside className="panel briefing" aria-label="What needs attention" ref={list}>
       <header className="panel__head">
         <div>
           <h2>What needs attention</h2>
@@ -74,13 +100,13 @@ export function Briefing({ ix, attention, scope, changes, onNode, onFlow, onClea
               <ul className="insights">{group(p).map(item)}</ul>
             </section>
           )}
-          {/* What to act on comes first; then the money to save, where it can be found. */}
-          {p === "high" && cleanup}
+          {/* What to act on and plan for comes first; then the money to save. */}
+          {p === "medium" && cleanup}
         </Fragment>
       ))}
 
       {group("low").length > 0 && (
-        <details className="briefing__more">
+        <details className="briefing__more" open={group("low").some((x) => x.key === back?.key) || undefined}>
           <summary>
             {HEADING.low} ({group("low").length})
           </summary>
@@ -90,7 +116,9 @@ export function Briefing({ ix, attention, scope, changes, onNode, onFlow, onClea
 
       {changes && (
         <details className="briefing__more">
-          <summary>Since {sinceLabel(changes)}</summary>
+          <summary>
+            Since {sinceLabel(changes)} <span className="muted small">({timeAgo(changes.since, new Date())})</span>
+          </summary>
           <ChangesCard changes={changes} ix={ix} onNode={onNode} />
         </details>
       )}

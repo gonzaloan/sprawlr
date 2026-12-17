@@ -1,13 +1,15 @@
-import { useStore, type Edge, type EdgeProps } from "@xyflow/react";
+import { EdgeLabelRenderer, useStore, type Edge, type EdgeProps } from "@xyflow/react";
 import { readable } from "./Readable";
 import { EVIDENCE_LABEL, type CanvasLine } from "../../domain";
 import type { Point } from "./layout";
-import { badgePoint, curvePath, curvePoint, detour, routePath, stepPoint } from "./route";
+import { badgePoint, detour, DETOUR_CORNER, routePath, stepPoint } from "./route";
 
 export type LineData = {
   line: CanvasLine;
   points: Point[];
   badges: number[];
+  /** Where its step number or label sits, clear of the components and of other marks. */
+  markAt?: Point;
   /** A step of this line has errors. */
   failing: boolean;
   dim: boolean;
@@ -29,9 +31,10 @@ export function Line({ id, sourceX, sourceY, targetX, targetY, data }: EdgeProps
   const k = useStore((s) => readable(s.transform[2]));
   if (!data) return null;
   const routed = data.points.length ? data.points : [{ x: sourceX, y: sourceY }, { x: targetX, y: targetY }];
+  // A long way round still goes around the boxes, with wide corners so it reads as a line.
   const curved = detour(routed);
-  const pts = curved ? [routed[0], routed[routed.length - 1]] : routed;
-  const d = curved ? curvePath(routed) : routePath(pts);
+  const pts = routed;
+  const d = routePath(pts, curved ? DETOUR_CORNER : 8);
   const l = data.line;
   const cls = [
     "cline",
@@ -46,11 +49,11 @@ export function Line({ id, sourceX, sourceY, targetX, targetY, data }: EdgeProps
   ]
     .filter(Boolean)
     .join(" ");
-  const at = curved ? curvePoint(routed, 0.5) : badgePoint(pts);
+  const at = data.markAt ?? badgePoint(pts);
   // A step's number sits halfway down its line's first stretch: lines leaving one component part
   // there, so their numbers don't pile up on it.
   const firstStretch = pts.length > 1 ? Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y) : 0;
-  const first = curved ? curvePoint(routed, 0.12) : stepPoint(pts, Math.max(14 + 12 * k, firstStretch / 2));
+  const first = data.markAt ?? stepPoint(pts, Math.max(14 + 12 * k, firstStretch / 2));
   const text = data.badges.join(", ");
   const label = l.verbs.join(", ");
   const marker = data.hot || data.picked ? "url(#arrow-hot)" : data.lit && data.flow ? "url(#arrow-flow)" : data.lit ? "url(#arrow-lit)" : "url(#arrow)";
@@ -64,22 +67,29 @@ export function Line({ id, sourceX, sourceY, targetX, targetY, data }: EdgeProps
             : `${label} · ${EVIDENCE_LABEL[l.evidence]}${l.later ? " · later, through a queue or event" : ""}. Click for how sprawlr knows.`}
         </title>
       </path>
-      {data.badges.length > 0 ? (
-        <g className={`cline__badge${data.failing ? " is-failing" : ""}`} transform={`translate(${first.x} ${first.y}) scale(${k})`} onClick={() => data.onPick(id)}>
-          <rect x={-(9 + text.length * 3.5)} y={-11} width={18 + text.length * 7} height={22} rx={11} />
-          <text textAnchor="middle" dy="4.5">
-            {text}
-          </text>
-        </g>
-      ) : (
-        data.label && (
-          <g className="cline__label" transform={`translate(${at.x} ${at.y}) scale(${k})`}>
-            <rect x={-(6 + label.length * 3.1)} y={-9} width={12 + label.length * 6.2} height={18} rx={4} />
-            <text textAnchor="middle" dy="4">
+      {/* Numbers and labels go in the layer above every line, so another line's hit area never takes their click. */}
+      {(data.badges.length > 0 || data.label) && (
+        <EdgeLabelRenderer>
+          {data.badges.length > 0 ? (
+            <div
+              className={`cmark cmark--badge nodrag nopan${data.failing ? " is-failing" : ""}${data.hot ? " is-hot" : ""}`}
+              style={{ transform: `translate(${first.x}px, ${first.y}px) scale(${k}) translate(-50%, -50%)` }}
+              onClick={() => data.onPick(id)}
+              aria-hidden
+            >
+              {text}
+            </div>
+          ) : (
+            <div
+              className="cmark cmark--label nodrag nopan"
+              style={{ transform: `translate(${at.x}px, ${at.y}px) scale(${k}) translate(-50%, -50%)` }}
+              onClick={() => data.onPick(id)}
+              aria-hidden
+            >
               {label}
-            </text>
-          </g>
-        )
+            </div>
+          )}
+        </EdgeLabelRenderer>
       )}
     </g>
   );

@@ -1,22 +1,31 @@
 import { useEffect, useState } from "react";
-import {
-  checkDesign,
-  designSlug,
-  typedName,
-  type Design,
-} from "../../domain";
-import {
-  download,
-  LINKS,
-  useBackend,
-  type DesignCode,
-} from "../../platform";
+import { checkDesign, typedName, type Design } from "../../domain";
+import { useBackend, type DesignCode } from "../../platform";
 import { AWS_NAME, type Change } from "./shared";
 
-const REGIONS = ["us-east-1", "us-east-2", "us-west-2", "ca-central-1", "sa-east-1", "eu-west-1", "eu-central-1", "eu-west-2", "ap-southeast-1", "ap-southeast-2", "ap-northeast-1", "ap-south-1"];
+const REGIONS = [
+  "us-east-1",
+  "us-east-2",
+  "us-west-2",
+  "ca-central-1",
+  "sa-east-1",
+  "eu-west-1",
+  "eu-central-1",
+  "eu-west-2",
+  "ap-southeast-1",
+  "ap-southeast-2",
+  "ap-northeast-1",
+  "ap-south-1",
+];
 
-/** The code as the design stands: shown as it is drawn (desktop), or the design to give the CLI (web). */
-export function Code({ design, onChange }: { design: Design; onChange: Change }) {
+/** The code as the design stands, written as it is drawn, to save (a folder on the desktop, a .zip on the web). */
+export function Code({
+  design,
+  onChange,
+}: {
+  design: Design;
+  onChange: Change;
+}) {
   const backend = useBackend();
   const problem = checkDesign(design);
   const [code, setCode] = useState<DesignCode | null>(null);
@@ -31,7 +40,7 @@ export function Code({ design, onChange }: { design: Design; onChange: Change })
     setSaved(null);
     setSaveError(null);
     setError(null);
-    if (problem || !backend.can.designCode) return setCode(null);
+    if (problem) return setCode(null);
     let live = true;
     backend
       .designCode(design)
@@ -56,28 +65,73 @@ export function Code({ design, onChange }: { design: Design; onChange: Change })
     }
   };
 
+  const files = code?.files ?? [];
+  const folders = backend.can.designToFolder;
   const shown =
-    code?.files.find((f) => f.path === path) ?? code?.files.find((f) => f.path.startsWith("terraform/") && !f.path.endsWith("providers.tf")) ?? code?.files[0];
+    files.find((f) => f.path === path) ??
+    files.find(
+      (f) =>
+        f.path.startsWith("terraform/") && !f.path.endsWith("providers.tf"),
+    ) ??
+    files[0];
+  const tabs = (
+    <>
+      <div className="design__files" role="group" aria-label="Files">
+        {files.map((f) => (
+          <button
+            key={f.path}
+            aria-pressed={f === shown}
+            className={f === shown ? "is-on" : ""}
+            onClick={() => setPath(f.path)}
+          >
+            {f.path}
+          </button>
+        ))}
+      </div>
+      <pre className="design__file" tabIndex={0}>
+        {shown?.content}
+      </pre>
+    </>
+  );
+  // What the code is called and where it deploys.
+  const fields = (
+    <div className="design__row">
+      <label className="field design__grow">
+        Service name
+        <input
+          {...AWS_NAME}
+          value={design.name}
+          onChange={(e) =>
+            onChange(
+              { ...design, name: typedName(e.target.value) },
+              undefined,
+              "service-name",
+            )
+          }
+        />
+      </label>
+      <label className="field">
+        Region
+        <select
+          value={design.region}
+          onChange={(e) =>
+            onChange({ ...design, region: e.target.value }, undefined, "region")
+          }
+        >
+          {[...new Set([design.region, ...REGIONS])].map((r) => (
+            <option key={r}>{r}</option>
+          ))}
+        </select>
+      </label>
+    </div>
+  );
   return (
     <section className="design__code">
       <h3>Code</h3>
-      <div className="design__row">
-        <label className="field design__grow">
-          Service name
-          <input {...AWS_NAME} value={design.name} onChange={(e) => onChange({ ...design, name: typedName(e.target.value) })} />
-        </label>
-        <label className="field">
-          Region
-          <select value={design.region} onChange={(e) => onChange({ ...design, region: e.target.value })}>
-            {[...new Set([design.region, ...REGIONS])].map((r) => (
-              <option key={r}>{r}</option>
-            ))}
-          </select>
-        </label>
-      </div>
+      {fields}
       {problem ? (
         <p className="design__problem small">{problem}</p>
-      ) : backend.can.designCode ? (
+      ) : (
         <>
           {error && (
             <p className="design__problem small" aria-live="polite">
@@ -87,22 +141,29 @@ export function Code({ design, onChange }: { design: Design; onChange: Change })
           {code && (
             <>
               <p className="muted small">
-                {code.summary.resources} {code.summary.resources === 1 ? "resource" : "resources"}: what you drew, a role per function allowed only what its connections need, and what makes each connection work.
+                {code.summary.resources}{" "}
+                {code.summary.resources === 1 ? "resource" : "resources"}: what
+                you drew, a role per function allowed only what its connections
+                need, and what makes each connection work.
               </p>
-              <div className="design__files" role="group" aria-label="Files">
-                {code.files.map((f) => (
-                  <button key={f.path} aria-pressed={f === shown} className={f === shown ? "is-on" : ""} onClick={() => setPath(f.path)}>
-                    {f.path}
-                  </button>
-                ))}
-              </div>
-              <pre className="design__file" tabIndex={0}>
-                {shown?.content}
-              </pre>
-              <button className="btn btn--small" disabled={saving} onClick={save}>
-                {saving ? "Saving…" : "Save to a folder"}
+              {tabs}
+              <button
+                className="btn btn--small"
+                disabled={saving}
+                onClick={save}
+              >
+                {saving
+                  ? "Saving…"
+                  : folders
+                    ? "Save to a folder"
+                    : "Download the code (.zip)"}
               </button>
-              {saved && <p className="small">Written to {saved}. Its README.md says how to deploy it.</p>}
+              {saved && (
+                <p className="small">
+                  {folders ? `Written to ${saved}.` : `Downloaded ${saved}.`}{" "}
+                  Its README.md says how to deploy it.
+                </p>
+              )}
               {saveError && (
                 <p className="design__problem small" aria-live="polite">
                   {saveError}
@@ -110,20 +171,6 @@ export function Code({ design, onChange }: { design: Design; onChange: Change })
               )}
             </>
           )}
-        </>
-      ) : (
-        <>
-          <p className="small">
-            Download the design, then write its code with the command below.{" "}
-            <a href={LINKS.demoDesign} target="_blank" rel="noreferrer">
-              See what it writes
-            </a>
-            .
-          </p>
-          <pre className="design__cli">sprawlr design --in design.json --out {designSlug(design.name)}</pre>
-          <button className="btn btn--small" onClick={() => download("design.json", JSON.stringify(design, null, 2) + "\n", "application/json")}>
-            Download design.json
-          </button>
         </>
       )}
     </section>

@@ -1,4 +1,4 @@
-# orders: written by sprawlr on 2026-11-30 from a design.
+# orders: written by sprawlr from a design.
 
 resource "awscc_apigatewayv2_api" "orders_api" {
   name          = "orders-api"
@@ -71,11 +71,10 @@ resource "awscc_lambda_function" "create_order" {
       "RECEIPTS_BUCKET"        = awscc_s3_bucket.receipts.bucket_name
     }
   }
-  function_name = "create-order"
-  handler       = "index.handler"
-  role          = awscc_iam_role.create_order_role.arn
-  runtime       = "nodejs22.x"
-  timeout       = 10
+  handler = "index.handler"
+  role    = awscc_iam_role.create_order_role.arn
+  runtime = "nodejs22.x"
+  timeout = 10
 }
 
 resource "awscc_iam_role" "price_order_role" {
@@ -118,11 +117,10 @@ resource "awscc_lambda_function" "price_order" {
       "ORDERS_TABLE" = awscc_dynamodb_table.orders.table_name
     }
   }
-  function_name = "price-order"
-  handler       = "index.handler"
-  role          = awscc_iam_role.price_order_role.arn
-  runtime       = "nodejs22.x"
-  timeout       = 10
+  handler = "index.handler"
+  role    = awscc_iam_role.price_order_role.arn
+  runtime = "nodejs22.x"
+  timeout = 10
 }
 
 resource "awscc_dynamodb_table" "orders" {
@@ -139,18 +137,20 @@ resource "awscc_dynamodb_table" "orders" {
       "KeyType"       = "HASH"
     },
   ])
-  table_name = "orders"
 }
 
 resource "awscc_s3_bucket" "receipts" {
 }
 
 resource "awscc_sns_topic" "order_events" {
-  topic_name = "order-events"
 }
 
 resource "awscc_sqs_queue" "emails" {
-  queue_name = "emails"
+  redrive_policy = jsonencode({
+    "deadLetterTargetArn" = awscc_sqs_queue.emails_dlq.arn
+    "maxReceiveCount"     = 5
+  })
+  visibility_timeout = 60
 }
 
 resource "awscc_iam_role" "send_email_role" {
@@ -198,11 +198,10 @@ resource "awscc_lambda_function" "send_email" {
       "RECEIPTS_BUCKET" = awscc_s3_bucket.receipts.bucket_name
     }
   }
-  function_name = "send-email"
-  handler       = "index.handler"
-  role          = awscc_iam_role.send_email_role.arn
-  runtime       = "nodejs22.x"
-  timeout       = 10
+  handler = "index.handler"
+  role    = awscc_iam_role.send_email_role.arn
+  runtime = "nodejs22.x"
+  timeout = 10
 }
 
 resource "awscc_events_event_bus" "orders_bus" {
@@ -229,11 +228,10 @@ resource "awscc_lambda_function" "audit" {
   code = {
     zip_file = "exports.handler = async (event) => {\n  console.log(JSON.stringify(event));\n  return { statusCode: 200, body: \"ok\" };\n};\n"
   }
-  function_name = "audit"
-  handler       = "index.handler"
-  role          = awscc_iam_role.audit_role.arn
-  runtime       = "nodejs22.x"
-  timeout       = 10
+  handler = "index.handler"
+  role    = awscc_iam_role.audit_role.arn
+  runtime = "nodejs22.x"
+  timeout = 10
 }
 
 resource "awscc_lambda_permission" "create_order_from_orders_api" {
@@ -260,6 +258,10 @@ resource "awscc_lambda_permission" "audit_from_order_events" {
   function_name = awscc_lambda_function.audit.function_name
   principal     = "sns.amazonaws.com"
   source_arn    = awscc_sns_topic.order_events.topic_arn
+}
+
+resource "awscc_sqs_queue" "emails_dlq" {
+  message_retention_period = 1209600
 }
 
 resource "awscc_lambda_event_source_mapping" "emails_to_send_email" {

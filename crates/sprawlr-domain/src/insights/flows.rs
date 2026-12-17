@@ -1,8 +1,8 @@
 //! Flows: from each entry point, the path requests and events take, split into stages at
 //! every asynchronous hop.
 
-use super::signals::{errors, is_buffer, is_store, latency_ms, real, runs};
-use super::{Flow, FlowError, Hop, Mode, Trigger};
+use super::signals::{errors, is_buffer, is_store, latency_ms, measures_errors, real, runs};
+use super::{Flow, FlowError, Hop, Mode, NodeErrors, Trigger, LEAST_ERRORS};
 use crate::analysis::display_name;
 use crate::{ArchGraph, EdgeKind, EvidenceKind, Layer, Node, NodeId, NodeKind};
 use std::collections::{BTreeSet, HashMap, VecDeque};
@@ -179,7 +179,6 @@ pub fn flows(g: &ArchGraph) -> Vec<Flow> {
         if let Some(e) = env.as_deref().filter(|e| *e != "prod") {
             name.push_str(&format!(" ({e})"));
         }
-        let errors_24h = order.iter().filter_map(|id| g.node(id)).map(errors).fold(0.0, |a, b| a + b);
         // Executions: the first resource of the synchronous part that counts them
         // (CloudFront has no metric here; the load balancer behind it does).
         // Measured at the start; an upload is counted by the queue or function it feeds.
@@ -194,7 +193,10 @@ pub fn flows(g: &ArchGraph) -> Vec<Flow> {
             entry: entry.id.clone(),
             stages: hops.iter().map(|h| h.stage).max().unwrap_or(0) + 1,
             runs_24h,
-            errors_24h,
+            // Counted once every flow is known: a component several flows share charges each its share.
+            errors_24h: 0.0,
+            errors_at: Vec::new(),
+            unmeasured: order.iter().filter(|id| g.node(id).is_some_and(|n| runs_code(n) && !measures_errors(n))).cloned().collect(),
             top_errors: top_errors(g, &order, 5),
             sync_depth,
             sync_latency_ms: sync_latency,
@@ -203,8 +205,52 @@ pub fn flows(g: &ArchGraph) -> Vec<Flow> {
             hops,
         });
     }
+    apportion_errors(g, &mut flows);
     flows.sort_by(|a, b| b.runs_24h.unwrap_or(0.0).total_cmp(&a.runs_24h.unwrap_or(0.0)).then(a.name.cmp(&b.name)));
     flows
+}
+
+/// A function, a container service or an instance: what does a flow's work, and so can fail it.
+fn runs_code(n: &Node) -> bool {
+    matches!(n.kind, NodeKind::LambdaFunction | NodeKind::EcsService | NodeKind::Ec2Instance)
+}
+
+/// A component several flows go through has one count of errors: each flow is charged the share
+/// its runs make up, so a flow that runs once a day isn't charged the errors of one that runs 43k
+/// times. When a flow's runs aren't known, nothing can be split and each keeps the whole count.
+fn apportion_errors(g: &ArchGraph, flows: &mut [Flow]) {
+    let mut through: HashMap<NodeId, Vec<usize>> = HashMap::new();
+    for (i, f) in flows.iter().enumerate() {
+        for n in &f.nodes {
+            through.entry(n.clone()).or_default().push(i);
+        }
+    }
+    let share = |i: usize, n: &NodeId| -> f64 {
+        let sharing = &through[n];
+        let runs: Option<Vec<f64>> = sharing.iter().map(|&j| flows[j].runs_24h).collect();
+        match (sharing.len(), runs) {
+            (2.., Some(runs)) if runs.iter().sum::<f64>() > 0.0 => flows[i].runs_24h.unwrap_or(0.0) / runs.iter().sum::<f64>(),
+            _ => 1.0,
+        }
+    };
+    let shares: Vec<HashMap<NodeId, f64>> =
+        (0..flows.len()).map(|i| flows[i].nodes.iter().map(|n| (n.clone(), share(i, n))).collect()).collect();
+    for (f, shares) in flows.iter_mut().zip(shares) {
+        f.errors_at = f
+            .nodes
+            .iter()
+            .filter_map(|id| g.node(id).map(|n| NodeErrors { node: id.clone(), count: errors(n) * shares[id] }))
+            .filter(|e| e.count >= LEAST_ERRORS)
+            .collect();
+        // The caller's path counts once: a failure there shows at each component it crosses.
+        let sync = f.errors_at.iter().filter(|e| f.on_entry_path(&e.node)).map(|e| e.count).fold(0.0, f64::max);
+        let background: f64 = f.errors_at.iter().filter(|e| !f.on_entry_path(&e.node)).map(|e| e.count).sum();
+        f.errors_24h = sync + background;
+        for e in &mut f.top_errors {
+            e.count *= shares.get(&e.node).copied().unwrap_or(1.0);
+        }
+        f.top_errors.retain(|e| e.count >= LEAST_ERRORS);
+    }
 }
 
 /// Depth of the synchronous part, end-to-end latency the caller sees, and the compute

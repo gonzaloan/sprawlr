@@ -9,6 +9,7 @@ import {
   subnetReading,
   subnetTier,
   tierReading,
+  whereItRuns,
   zonesOf,
   type ArchNode,
   type Architecture,
@@ -138,5 +139,19 @@ describe("availability zones of a resource", () => {
     const api = ix.byId.get("arn:aws:ecs:us-east-1:111122223333:service/prod-cluster/checkout-api")!;
     expect(zonesOf(ix, api)).toEqual(["us-east-1a", "us-east-1b"]);
     expect(zonesOf(ix, byName("InvoicesTable"))).toEqual([]);
+  });
+});
+
+describe("where a component runs, in its panel", () => {
+  it("says a CDN runs at the edge, as the diagram draws it outside every region", () => {
+    expect(whereItRuns(ix, byName("checkout-cdn"))).toBe("Global, at AWS edge locations");
+  });
+
+  it("names the VPC, the region and the zones of one inside a VPC, and says when there is no VPC", () => {
+    const api = ix.byId.get("arn:aws:ecs:us-east-1:111122223333:service/prod-cluster/checkout-api")!;
+    expect(whereItRuns(ix, api)).toMatch(/, us-east-1, 2 AZs$/);
+    expect(whereItRuns(ix, byName("InvoicesTable"))).toBe("No VPC, us-east-1");
+    expect(whereItRuns(ix, byName("api.stripe.com"))).toBe("Outside your AWS account");
+    expect(whereItRuns(ix, byName("ci-deploy-2023"))).toBe("Global, as IAM is");
   });
 });

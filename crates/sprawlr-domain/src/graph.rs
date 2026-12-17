@@ -157,7 +157,14 @@ impl ArchGraph {
         m
     }
 
+    /// The graph as read now.
     pub fn snapshot(&self) -> Snapshot {
+        self.snapshot_at(chrono::Utc::now())
+    }
+
+    /// The graph as read at `taken_at`: findings that depend on the date (a runtime past its
+    /// support) are judged on that day, not on the day they are computed.
+    pub fn snapshot_at(&self, taken_at: chrono::DateTime<chrono::Utc>) -> Snapshot {
         let mut nodes: Vec<Node> = self.nodes().cloned().collect();
         nodes.sort_by(|a, b| a.id.cmp(&b.id));
         let mut edges: Vec<SnapshotEdge> =
@@ -165,7 +172,7 @@ impl ArchGraph {
         edges.sort_by(|a, b| (&a.from, &a.to, a.edge.kind).cmp(&(&b.from, &b.to, b.edge.kind)));
         let insights = crate::insights::analyze(self);
         let status = Some(crate::status::of(self, &insights));
-        Snapshot { taken_at: chrono::Utc::now(), findings: crate::analysis::findings(self), insights, status, changes: None, nodes, edges }
+        Snapshot { taken_at, findings: crate::analysis::findings(self, taken_at), insights, status, changes: None, nodes, edges }
     }
 
     /// Rebuild a graph from a stored snapshot (e.g. a file opened in the app).

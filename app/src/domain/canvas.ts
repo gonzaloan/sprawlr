@@ -2,9 +2,9 @@
 // the components in them, and one line per pair of components. Flows are numbered steps on it.
 // Placement and wording only: every fact comes from the snapshot.
 import { architectureOf, type ZoneNote } from "./architecture";
-import { RANK, inEnv, shown, strength, type Index } from "./graph";
+import { RANK, blastRadius, guardedBy, inEnv, otherEnv, shown, strength, type Index } from "./graph";
 import { everythingView, hopVerb, type ViewNode } from "./views";
-import { EDGE_VERB, kindInfo, layerOf, pluralOf } from "./vocabulary";
+import { SETUP_KINDS, edgeVerbTo, kindInfo, layerOf, pluralOf } from "./vocabulary";
 import type { ArchEdge, ArchNode, Changes, EvidenceKind, Flow, Insights, Lifecycle } from "./types";
 import type { Place } from "./location";
 
@@ -66,8 +66,6 @@ export interface CanvasOptions {
   expanded?: ReadonlySet<string>;
   /** Resources that must have their own tile (a flow's, a selection's): their groups open. */
   open?: ReadonlySet<string>;
-  /** Draw every connection allowed only by IAM, not just those of resources known no other way. */
-  iamOnly?: boolean;
 }
 
 /** More of one kind than this in one container collapse into a single tile. */
@@ -106,12 +104,52 @@ function asDrawn(ix: Index, e: ArchEdge): { from: string; to: string; verb: stri
   if (e.kind === "subscribes" || (e.kind === "reads" && fromQueue(to))) return { from: e.to, to: e.from, verb: "delivers to", later: true };
   const notification = e.kind === "publishes" && !!from && layerOf(from) === "data";
   const handedOn = fromQueue(from) && from!.kind.type !== "state_machine";
-  return { from: e.from, to: e.to, verb: EDGE_VERB[e.kind], later: notification || handedOn };
+  return { from: e.from, to: e.to, verb: edgeVerbTo(e.kind, to?.kind.type), later: notification || handedOn };
+}
+
+export interface Talk {
+  edge: ArchEdge;
+  /** The component at the line's other end. */
+  other: string;
+  /** As the line says it: "reports-jobs delivers to reports-worker" is "delivers to", into the worker. */
+  verb: string;
+  way: "in" | "out";
+  /** The other end's environment, when it is another than this component's. */
+  env?: string;
+}
+
+/**
+ * A component's connections as its lines say them, in the direction they are drawn: the queue
+ * delivers to its reader. What only IAM allows, and the diagram leaves out, is apart.
+ */
+export function talksOf(ix: Index, id: string): { into: Talk[]; out: Talk[]; allowed: Talk[] } {
+  // A connection to itself is both in and out: listed once.
+  const talks = [...new Set([...(ix.inc.get(id) ?? []), ...(ix.out.get(id) ?? [])])]
+    .filter((e) => !SETUP_KINDS.has(e.kind))
+    .map((e): Talk => {
+      const d = asDrawn(ix, e);
+      const t: Talk = d.to === id ? { edge: e, other: d.from, verb: d.verb, way: "in" } : { edge: e, other: d.to, verb: d.verb, way: "out" };
+      const env = otherEnv(ix, id, t.other);
+      return env ? { ...t, env } : t;
+    });
+  const drawn = (t: Talk) => shown(ix, t.edge, false);
+  return {
+    into: talks.filter((t) => drawn(t) && t.way === "in"),
+    out: talks.filter((t) => drawn(t) && t.way === "out"),
+    allowed: talks.filter((t) => !drawn(t)),
+  };
 }
 
 function edgeBetween(ix: Index, from: string, to: string, kind?: ArchEdge["kind"]): ArchEdge | undefined {
   const match = (e: ArchEdge, end: string) => e.to === end && (!kind || e.kind === kind);
   return (ix.out.get(from) ?? []).find((e) => match(e, to)) ?? (ix.out.get(to) ?? []).find((e) => match(e, from));
+}
+
+/** Where a component is in a flow, in its panel: where it starts, or the step that reaches it; null when neither. */
+export function placeInFlow(ix: Index, f: Flow, id: string): string | null {
+  if (f.entry === id) return "starts here";
+  const n = flowSteps(ix, f).find((x) => x.to === id)?.n;
+  return n ? `step ${n}` : null;
 }
 
 /** A flow's steps in reading order: the internet's request, what answers the caller, then what follows. */
@@ -120,7 +158,7 @@ export function flowSteps(ix: Index, f: Flow): FlowStep[] {
     .sort((a, b) => a.stage - b.stage)
     .map((h) => {
       const e = edgeBetween(ix, h.from, h.to, h.kind);
-      return { from: h.from, to: h.to, verb: hopVerb(h), later: h.mode === "async", stage: h.stage, evidence: e ? strength(e) : h.inferred ? ("permitted" as const) : ("declared" as const) };
+      return { from: h.from, to: h.to, verb: hopVerb(h, ix.byId.get(h.to)?.kind.type), later: h.mode === "async", stage: h.stage, evidence: e ? strength(e) : h.inferred ? ("permitted" as const) : ("declared" as const) };
     });
   const internet = f.trigger === "internet" ? ix.snap.nodes.find((n) => n.kind.type === "internet") : undefined;
   const first = internet ? edgeBetween(ix, internet.id, f.entry) : undefined;
@@ -128,14 +166,33 @@ export function flowSteps(ix: Index, f: Flow): FlowStep[] {
   return all.map((s, i) => ({ ...s, n: i + 1 }));
 }
 
+/** Whether a flow hands work on to a queue or an event: only then has it a background to count. */
+export const handsWorkOn = (steps: FlowStep[]) => steps.some((s) => s.stage > 0);
+
+/** Which kinds of line the diagram shown has: a legend explains only those. */
+export const legendKinds = (lines: CanvasLine[]) => ({
+  waits: lines.some((l) => !l.later && !l.iamOnly),
+  later: lines.some((l) => l.later && !l.iamOnly),
+  iamOnly: lines.some((l) => l.iamOnly),
+});
+
 /** What a group of a flow's steps is called. */
 export function stageLabel(f: Flow, stage: number): string {
   if (f.trigger === "event") return stage <= 1 ? "When data arrives" : stage === 2 ? "Then" : "Later still";
+  // A schedule starts on its own: nobody waits for an answer.
+  if (f.trigger === "self_started") return stage === 0 ? "When it runs" : stage === 1 ? "Then" : "Later still";
   return stage === 0 ? "Answers the caller" : stage === 1 ? "Then, in the background" : "Later still";
 }
 
-export function canvasModel(ix: Index, { env, flows, expanded = new Set(), open = new Set(), iamOnly = false }: CanvasOptions): CanvasModel {
-  const arch = architectureOf(ix, everythingView(ix, env, iamOnly), { env });
+/** Less than this many errors a day, rounded, is none: nothing with fewer is marked. */
+export const LEAST_ERRORS = 0.5;
+
+/** Whether a flow has errors worth a mark: at least one a day (its share of a shared component's can be a sliver). */
+export const hasErrors = (f: Flow) => f.errors_24h >= LEAST_ERRORS;
+
+export function canvasModel(ix: Index, { env, flows, expanded = new Set(), open = new Set() }: CanvasOptions): CanvasModel {
+  // Connections only IAM allows are drawn for components known no other way; a component's panel names the rest.
+  const arch = architectureOf(ix, everythingView(ix, env, false), { env });
   const drawnAs = new Map<string, string>();
 
   // IAM roles, keys and secrets are how a component is set up, not boxes on the diagram.
@@ -190,7 +247,7 @@ export function canvasModel(ix: Index, { env, flows, expanded = new Set(), open 
             ),
           ),
           // AWS puts everything in a VPC in a subnet: when the scan didn't read which, say so.
-          box(`box:tier:${p.vpc.id}:unread`, "subnets", "Subnets not read", undefined, p.loose.map((l) => tile(l.item, l.note))),
+          box(`box:tier:${p.vpc.id}:unread`, "subnets", "Subnet not known", "In this VPC; the scan doesn't read which of its subnets.", p.loose.map((l) => tile(l.item, l.note))),
         ]),
       ),
       ...r.services.flatMap((g) => g.items.map((v) => tile(v))),
@@ -216,7 +273,7 @@ export function canvasModel(ix: Index, { env, flows, expanded = new Set(), open 
     }
   };
   for (const e of ix.snap.edges) {
-    if (e.kind === "network_reachable" || !shown(ix, e, iamOnly)) continue;
+    if (e.kind === "network_reachable" || !shown(ix, e, false)) continue;
     const d = asDrawn(ix, e);
     add(d.from, d.to, d.verb, d.later, strength(e));
   }
@@ -231,7 +288,7 @@ export function canvasModel(ix: Index, { env, flows, expanded = new Set(), open 
     const allowed = ways.filter(([, w]) => w.evidence === "permitted");
     const main = configured.length ? configured : allowed;
     const evidence = main.reduce<EvidenceKind>((best, [, w]) => (RANK[w.evidence] > RANK[best] ? w.evidence : best), "permitted");
-    const verbs = [...main.map(([v]) => v), ...(configured.length && iamOnly ? allowed.map(([v]) => `${v} (allowed by IAM)`) : [])];
+    const verbs = main.map(([v]) => v);
     lines.push({ id, from: p.from, to: p.to, verbs, later: main.every(([, w]) => w.later), evidence, iamOnly: !configured.length });
   }
   return { roots, lines, drawnAs };
@@ -259,12 +316,32 @@ export function stepBadges(m: CanvasModel, steps: FlowStep[]): Map<string, numbe
 export function drawnFor(m: CanvasModel, ix: Index, id: string): string[] {
   const own = m.drawnAs.get(id);
   if (own) return [own];
+  // A security group is drawn as what it guards, not as what reaches it.
+  if (ix.byId.get(id)?.kind.type === "security_group") {
+    const guarded = guardedBy(ix, id).map((n) => m.drawnAs.get(n.id)).filter((x): x is string => !!x);
+    if (guarded.length) return [...new Set(guarded)];
+  }
   const around = [...(ix.inc.get(id) ?? []).map((e) => e.from), ...(ix.out.get(id) ?? []).map((e) => e.to)];
   return [...new Set(around.map((x) => m.drawnAs.get(x)).filter((x): x is string => !!x))];
 }
 
+/** What stays lit: tiles and lines, and the tiles lit only softly (what an app's components talk to). */
+export type Lighting = { tiles: Set<string>; lines: Set<string>; soft?: Set<string> };
+
+/**
+ * What a component opened over a place lights instead of the place, if anything: nothing while all it
+ * stands for is lit by the place already; otherwise its own (a key, a role or a security group lights
+ * everything it stands for), so the diagram never contradicts its panel. One drawn nowhere lights nothing.
+ */
+export function ownLight(m: CanvasModel, ix: Index, place: Lighting | null, selected: string | null): Lighting | null {
+  if (!selected) return null;
+  if (place && drawnFor(m, ix, selected).every((id) => place.tiles.has(id))) return null;
+  const own = litBy(m, ix, { node: selected });
+  return own && own.tiles.size ? own : null;
+}
+
 /** What stays lit: a flow's path, an app's components and what they talk to, or one component's. */
-export function litBy(m: CanvasModel, ix: Index, h: Highlight | null): { tiles: Set<string>; lines: Set<string>; soft?: Set<string> } | null {
+export function litBy(m: CanvasModel, ix: Index, h: Highlight | null): Lighting | null {
   if (!h) return null;
   if ("flow" in h) {
     const tiles = new Set<string>();
@@ -278,6 +355,8 @@ export function litBy(m: CanvasModel, ix: Index, h: Highlight | null): { tiles: 
   }
   // A set of components (what needs attention, what is unused): their own tiles, not what they talk to.
   if ("nodes" in h) return { tiles: new Set(h.nodes.filter((id) => m.drawnAs.has(id)).map((id) => m.drawnAs.get(id)!)), lines: new Set() };
+  // What isn't drawn (a key, a secret, a role, a security group) lights what it stands for, and only that.
+  if ("node" in h && !m.drawnAs.has(h.node)) return { tiles: new Set(drawnFor(m, ix, h.node)), lines: new Set() };
   const ids = "app" in h ? ix.snap.nodes.filter((n) => n.app?.value === h.app).flatMap((n) => drawnFor(m, ix, n.id)) : drawnFor(m, ix, h.node);
   const seed = new Set(ids);
   const tiles = new Set(seed);
@@ -292,23 +371,34 @@ export function litBy(m: CanvasModel, ix: Index, h: Highlight | null): { tiles: 
   return "app" in h ? { tiles, lines, soft: new Set([...tiles].filter((t) => !seed.has(t))) } : { tiles, lines };
 }
 
-/** The connections a line draws, and the flows that travel it: what a click on the line explains. */
 /** The line a connection of the account is drawn on, if it is drawn (a queue's read is its delivery). */
 export function lineFor(m: CanvasModel, ix: Index, e: ArchEdge): string | null {
   const d = asDrawn(ix, e);
   return m.lines.find((l) => l.from === m.drawnAs.get(d.from) && l.to === m.drawnAs.get(d.to))?.id ?? null;
 }
 
-export function connectionOf(m: CanvasModel, ix: Index, lineId: string): { line: CanvasLine; edges: ArchEdge[]; flows: Flow[] } | null {
+export interface Connection {
+  line: CanvasLine;
+  edges: ArchEdge[];
+  /** Each edge the way the diagram and a flow's steps say it: "reports-jobs delivers to reports-worker". */
+  said: { edge: ArchEdge; from: string; verb: string; to: string }[];
+  flows: Flow[];
+  /** When only IAM allows the line: the component whose policy is all sprawlr knows of what it does. */
+  onlyAllowedFor?: string;
+}
+
+export function connectionOf(m: CanvasModel, ix: Index, lineId: string): Connection | null {
   const line = m.lines.find((l) => l.id === lineId);
   if (!line) return null;
-  const edges = ix.snap.edges.filter((e) => {
-    if (e.kind === "network_reachable") return false;
+  const said = ix.snap.edges.flatMap((e) => {
+    if (e.kind === "network_reachable") return [];
     const d = asDrawn(ix, e);
-    return m.drawnAs.get(d.from) === line.from && m.drawnAs.get(d.to) === line.to;
+    return m.drawnAs.get(d.from) === line.from && m.drawnAs.get(d.to) === line.to ? [{ edge: e, from: d.from, verb: d.verb, to: d.to }] : [];
   });
+  const edges = said.map((s) => s.edge);
   const flows = (ix.snap.insights?.flows ?? []).filter((f) => flowSteps(ix, f).some((s) => lineOf(m, s)?.id === lineId));
-  return { line, edges, flows };
+  const onlyAllowed = edges.length > 0 && edges.every((e) => strength(e) === "permitted");
+  return { line, edges, said, flows, onlyAllowedFor: onlyAllowed ? edges[0].from : undefined };
 }
 
 export interface TileSignal {
@@ -371,8 +461,20 @@ export interface FlowErrors {
   worstAnswers: boolean;
   /** Components that answer the caller and have errors: what the caller sees. */
   callerSees: [string, number][];
+  /** Errors a day the caller sees: the most any component on its path saw (one failure shows at each). */
+  seen: number;
+  /** The component the caller sees them at: the one on its path that saw the most. */
+  seenAt: string | null;
+  /** Errors the caller sees that start nowhere sprawlr can see on its path. */
+  unexplained: number;
+  /** Errors a day where nobody waits: the work handed on. */
+  background: number;
+  /** Where most of those are. */
+  behind: [string, number] | null;
   /** Steps that land on a component with errors. */
   failingSteps: Set<number>;
+  /** Where its work runs but no errors can be counted: what answers the caller, and the rest. */
+  unmeasured: { caller: string[]; background: string[] };
 }
 
 /** Where a flow's errors are, and which of them the caller sees. */
@@ -383,32 +485,101 @@ export function flowErrors(f: Flow, steps: FlowStep[]): FlowErrors {
     at.set(e.node, (at.get(e.node) ?? 0) + e.count);
     if (!top.has(e.node) || top.get(e.node)!.count < e.count) top.set(e.node, { message: e.message, count: e.count });
   }
-  const explained = [...at.values()].reduce((a, b) => a + b, 0);
+  // Each component's count, when the scan has it, metrics included (a load balancer's 5xx): the
+  // logs then only say what the errors were.
+  if (f.errors_at) {
+    at.clear();
+    for (const e of f.errors_at) at.set(e.node, e.count);
+  }
+  const explained = f.errors_at ? f.errors_24h : [...at.values()].reduce((a, b) => a + b, 0);
   const worst = [...at.entries()].sort((a, b) => b[1] - a[1])[0] ?? null;
-  const answers = new Set(steps.filter((s) => s.stage === 0).map((s) => s.to));
+  // Only a request has a caller waiting: a schedule's or an event's errors are all in the background.
+  const answers = new Set(f.trigger === "internet" ? [f.entry, ...steps.filter((s) => s.stage === 0).map((s) => s.to)] : []);
+  const byCount = (list: [string, number][]) => [...list].sort((a, b) => b[1] - a[1]);
+  const callerSees = [...at.entries()].filter(([id]) => answers.has(id));
+  const behindList = byCount([...at.entries()].filter(([id]) => !answers.has(id)));
+  // One failure on the caller's path shows at each component it crosses: the caller sees the most
+  // any of them saw, and the others' are part of it.
+  const [seenAt, seen] = byCount(callerSees)[0] ?? [null, 0];
+  const started = callerSees.filter(([id]) => id !== seenAt).reduce((a, [, n]) => a + n, 0);
   return {
     at,
     top,
     unattributed: Math.max(0, f.errors_24h - explained),
     worst,
     worstAnswers: !!worst && answers.has(worst[0]),
-    callerSees: [...at.entries()].filter(([id]) => answers.has(id)),
+    callerSees,
+    seen,
+    seenAt,
+    unexplained: seenAt ? Math.max(0, seen - started) : 0,
+    background: behindList.reduce((a, [, n]) => a + n, 0),
+    behind: behindList[0] ?? null,
     failingSteps: new Set(steps.filter((s) => at.has(s.to)).map((s) => s.n)),
+    unmeasured: {
+      caller: (f.unmeasured ?? []).filter((id) => answers.has(id)),
+      background: (f.unmeasured ?? []).filter((id) => !answers.has(id)),
+    },
   };
+}
+
+/** What stops working if `id` fails, of what the diagram draws: the internet is never one. */
+export function breaksOnDiagram(m: CanvasModel, ix: Index, id: string): string[] {
+  return [...blastRadius(ix, id)].filter((x) => m.drawnAs.has(x) && ix.byId.get(x)?.kind.type !== "internet");
+}
+
+/** The tiles ringed for what breaks: those of what the panel lists, so the count and the rings agree. */
+export const breakingTiles = (m: CanvasModel, ix: Index, id: string) => new Set(breaksOnDiagram(m, ix, id).flatMap((x) => drawnFor(m, ix, x)));
+
+/** A component of a flow whose errors are counted with another flow, one whose runs bring most of them. */
+export interface ChargedElsewhere {
+  node: string;
+  /** The flow charged the most of them, and how many. */
+  flow: string;
+  count: number;
+  /** All the component's errors a day, across flows. */
+  total: number;
+  /** How many times as often that flow runs as this one, when both are counted. */
+  oftener: number | null;
+}
+
+/**
+ * The components `f` goes through whose errors are counted with other flows: said in its panel, so
+ * a component's alarm on the diagram doesn't contradict the flow's numbers.
+ */
+export function chargedElsewhere(f: Flow, flows: Flow[]): ChargedElsewhere[] {
+  const own = new Set((f.errors_at ?? []).filter((e) => e.count >= LEAST_ERRORS).map((e) => e.node));
+  return f.nodes.flatMap((node) => {
+    if (own.has(node)) return [];
+    const charged = flows
+      .filter((o) => o.id !== f.id)
+      .flatMap((o) => (o.errors_at ?? []).filter((e) => e.node === node && e.count >= LEAST_ERRORS).map((e) => ({ o, count: e.count })))
+      .sort((a, b) => b.count - a.count);
+    if (!charged.length) return [];
+    const { o, count } = charged[0];
+    const total = charged.reduce((a, c) => a + c.count, 0) + ((f.errors_at ?? []).find((e) => e.node === node)?.count ?? 0);
+    const oftener = o.runs_24h && f.runs_24h ? o.runs_24h / f.runs_24h : null;
+    return [{ node, flow: o.name, count, total, oftener }];
+  });
 }
 
 /** What the diagram frames for a place: a flow's components, an app's, or else the internet and the AWS Cloud. */
 export function frameFor(m: CanvasModel, ix: Index, place: Place, steps: FlowStep[]): string[] | null {
   const drawn = (ids: string[]) => [...new Set(ids.flatMap((id) => drawnFor(m, ix, id)))];
-  // The whole account: what runs in AWS and who reaches it, close enough to read; third parties
-  // around it are a pan away. What is probably not needed is dimmed in that same frame.
-  const account = m.roots.filter((r) => r.id === "box:cloud" || (r.kind === "tile" && r.node.kind.type === "internet")).map((r) => r.id);
-  const ids =
-    place.kind === "flow"
-      ? drawn(steps.flatMap((s) => [s.from, s.to]))
-      : place.kind === "app"
-        ? drawn(ix.snap.nodes.filter((n) => n.app?.value === place.name).map((n) => n.id))
-        : account;
+  // The whole account: who reaches it, what runs in AWS and the third parties it calls, so nothing
+  // sits cut at an edge. What is probably not needed is dimmed in that same frame.
+  const isTile = (r: CanvasItem, type: (t: string) => boolean) => r.kind === "tile" && type(r.node.kind.type);
+  const account = [
+    ...m.roots.filter((r) => r.id === "box:cloud" || isTile(r, (t) => t === "internet")).map((r) => r.id),
+    ...m.roots.filter((r) => isTile(r, (t) => t !== "internet")).map((r) => r.id),
+  ];
+  // An app with who reaches it from the internet and the third parties it calls: what it lights,
+  // its entry and its ends, none cut at an edge.
+  const appIds = (name: string) => {
+    const members = ix.snap.nodes.filter((n) => n.app?.value === name).map((n) => n.id);
+    const outside = members.flatMap((id) => [...(ix.inc.get(id) ?? []).map((e) => e.from), ...(ix.out.get(id) ?? []).map((e) => e.to)]).filter((id) => ix.byId.get(id)?.kind.type === "internet" || layerOf(ix.byId.get(id)!) === "external");
+    return drawn([...new Set([...outside, ...members])]);
+  };
+  const ids = place.kind === "flow" ? drawn(steps.flatMap((s) => [s.from, s.to])) : place.kind === "app" ? appIds(place.name) : account;
   return ids.length ? ids : null;
 }
 
@@ -419,7 +590,7 @@ export function frameFor(m: CanvasModel, ix: Index, place: Place, steps: FlowSte
 export function pressure(ix: Index, errors: FlowErrors, weakest: string): { node: string; verb: string } | null {
   for (const [id] of errors.callerSees) {
     const e = (ix.out.get(id) ?? []).find((x) => x.to === weakest && x.kind !== "network_reachable");
-    if (e) return { node: id, verb: EDGE_VERB[e.kind] };
+    if (e) return { node: id, verb: edgeVerbTo(e.kind, ix.byId.get(weakest)?.kind.type) };
   }
   return null;
 }

@@ -46,6 +46,8 @@
 
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; }
+/* The app fills the window; only its panels and lists scroll. A narrow window scrolls the page (its panel is a sheet). */
+@media (min-width: 901px) { html, body { overflow: hidden; } }
 h1, h2, h3, p { margin: 0; }
 button, input, select { font: inherit; color: inherit; }
 :focus-visible { outline: 2px solid var(--select); outline-offset: 2px; }
@@ -138,6 +140,9 @@ button, input, select { font: inherit; color: inherit; }
 /* ------------------------------------------------------------- search */
 .find { position: relative; margin: 0 16px 10px; }
 .find input { width: 100%; padding: 7px 10px; border: 1px solid var(--rule); border-radius: 8px; background: var(--surface); }
+.find__key { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); padding: 0 6px; border: 1px solid var(--rule); border-radius: 4px; font: 500 11px/16px var(--sans); color: var(--muted); pointer-events: none; }
+.find:focus-within .find__key { display: none; }
+@media (hover: none) { .find__key { display: none; } }
 .find__list { position: absolute; z-index: 20; left: 0; right: 0; top: calc(100% + 4px); margin: 0; padding: 4px; list-style: none; background: var(--paper); border: 1px solid var(--ink-soft); border-radius: 8px; box-shadow: 0 8px 24px var(--shadow); }
 .find__item { display: flex; flex-direction: column; width: 100%; text-align: left; border: 0; background: none; padding: 6px 8px; border-radius: 6px; cursor: pointer; }
 .find__item:hover, .find__item.is-active { background: var(--ground); }
@@ -298,6 +303,11 @@ button.changes__row:hover { background: var(--ground); }
 .top__end { margin-left: auto; display: flex; align-items: center; gap: 8px; }
 .top__attention { display: inline-flex; align-items: center; gap: 6px; background: var(--surface); color: var(--ink); border-color: var(--rule); }
 .top__attention:hover, .top__attention.is-on { border-color: var(--ink); }
+/* Something to act on now: the first place to look says so before it is read. */
+.top__attention.is-alarm { border-color: color-mix(in srgb, var(--alarm) 55%, var(--rule)); background: color-mix(in srgb, var(--alarm) 7%, var(--surface)); }
+.top__attention.is-alarm:hover { border-color: var(--alarm); }
+/* A title takes the focus to move the keyboard there, not to be acted on: no ring. */
+.sidepanel aside h2[tabindex="-1"]:focus { outline: none; }
 .count { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--alarm); color: var(--on-ink); font: 600 11.5px/18px var(--sans); text-align: center; }
 
 .seg { display: flex; gap: 2px; padding: 3px; background: var(--ground); border-radius: 8px; }
@@ -340,8 +350,9 @@ button.changes__row:hover { background: var(--ground); }
 .arrows { position: absolute; width: 0; height: 0; }
 
 .cbox { width: 100%; height: 100%; border-radius: 4px; position: relative; }
-.cbox__label { position: absolute; top: 0; left: 0; transform: scale(var(--readable, 1)); transform-origin: top left; display: flex; align-items: center; gap: 8px; padding: 7px 10px; white-space: nowrap; font-size: 12px; color: var(--muted); }
-.cbox__label strong { font: 600 14px/1 var(--sans); color: var(--ink); }
+/* A box's name grows to stay readable, but stays in its band above the tiles and inside the box (its detail is the tooltip). */
+.cbox__label { position: absolute; top: 0; left: 0; --label: min(var(--readable, 1), 1.35); transform: scale(var(--label)); transform-origin: top left; max-width: calc(100% / var(--label)); overflow: hidden; display: flex; align-items: center; gap: 8px; padding: 7px 10px; white-space: nowrap; font-size: 12px; color: var(--muted); }
+.cbox__label strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; font: 600 14px/1 var(--sans); color: var(--ink); }
 .cbox__aws { padding: 2px 5px; border-radius: 3px; background: var(--aws-cloud); color: var(--on-ink); font: 700 10.5px/1.2 var(--sans); }
 .cbox--cloud { border: 1.5px solid var(--aws-cloud); background: var(--surface); }
 .cbox--region { border: 1.5px dashed var(--aws-region); }
@@ -358,10 +369,20 @@ button.changes__row:hover { background: var(--ground); }
 .ctile__body { display: flex; align-items: center; gap: 9px; width: 100%; height: 100%; padding: 5px 10px 5px 6px; border: 0; background: none; border-radius: 8px; text-align: left; cursor: pointer; color: inherit; }
 .ctile:hover { border-color: var(--ink-soft); }
 .ctile .res__glyph { width: 30px; height: 30px; font-size: 11.5px; border-radius: 6px; }
-.ctile__name { flex: 1; min-width: 0; font: 600 16.5px/1.08 var(--cond); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.ctile__zones { position: absolute; top: -8px; left: 10px; transform: scale(var(--readable, 1)); transform-origin: left bottom; padding: 0 5px; border: 1px solid var(--rule); border-radius: 7px; background: var(--surface); font: 500 10.5px/14px var(--sans); color: var(--ink-soft); }
-.ctile__change { position: absolute; bottom: -8px; right: 10px; transform: scale(var(--readable, 1)); transform-origin: right top; padding: 0 6px; border-radius: 7px; font: 600 10.5px/14px var(--sans); color: var(--on-ink); background: var(--l-edge); }
+.ctile__name { flex: 1; min-width: 0; font: 600 16.5px/1.08 var(--cond); overflow-wrap: break-word; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+/* Far out, a name grows with the diagram's readable scale, as far as two lines fit in the tile. The zone
+   and change chips hang off its top and bottom edges, so a name on two lines never runs under them. */
+.react-flow[data-far] .ctile__name { font-size: calc(16.5px * min(var(--readable, 1), 1.3)); line-height: 1.02; }
+.react-flow[data-far] .ctile__body { padding: 3px 8px 3px 5px; gap: 6px; }
+.ctile__zones { position: absolute; transform: scale(var(--readable, 1)); padding: 0 5px; border: 1px solid var(--rule); border-radius: 7px; background: var(--surface); font: 500 10.5px/14px var(--sans); color: var(--ink-soft); }
+.ctile__change { position: absolute; transform: scale(var(--readable, 1)); padding: 0 6px; border-radius: 7px; font: 600 10.5px/14px var(--sans); color: var(--on-ink); background: var(--l-edge); }
 .ctile__change--changed { background: var(--warn); }
+/* A chip hangs where no line reaches (chipCorners), 2px over the edge, growing away from the tile; how far
+   in from its side is set on it. */
+.ctile__chip--top-left { bottom: calc(100% - 2px); transform-origin: left bottom; }
+.ctile__chip--top-right { bottom: calc(100% - 2px); transform-origin: right bottom; }
+.ctile__chip--bottom-left { top: calc(100% - 2px); transform-origin: left top; }
+.ctile__chip--bottom-right { top: calc(100% - 2px); transform-origin: right top; }
 .ctile__level { position: absolute; top: -5px; right: -5px; transform: scale(var(--readable, 1)); transform-origin: center; width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--surface); background: var(--warn); }
 .ctile__level--high { background: var(--alarm); }
 .ctile--shared { background: transparent; border-style: dashed; }
@@ -387,20 +408,13 @@ button.changes__row:hover { background: var(--ground); }
 .cline.is-dim .cline__path { opacity: 0.12; }
 .cline.is-dim .cline__hit { pointer-events: none; }
 .cline__hit { fill: none; stroke: transparent; stroke-width: 14; vector-effect: non-scaling-stroke; pointer-events: stroke; cursor: pointer; }
-.cline__badge { cursor: pointer; pointer-events: all; }
-.cline__badge rect { fill: var(--select); stroke: var(--surface); stroke-width: 1.5; }
-.cline__badge text { fill: var(--on-ink); font: 700 12px/1 var(--sans); }
-.cline__badge.is-failing rect { fill: var(--alarm); }
-.cline.is-hot .cline__badge rect { fill: var(--focus); }
-.cline__label rect { fill: var(--on-ink); stroke: var(--rule); }
-.cline__label text { fill: var(--ink-soft); font: 500 11px/1 var(--sans); }
 .arrow { fill: var(--line); }
 .arrow--lit { fill: var(--line-lit); }
 .arrow--flow { fill: var(--select); }
 .arrow--hot { fill: var(--focus); }
 .react-flow__edge.clickable { pointer-events: visibleStroke !important; }
 
-.clegend { position: absolute; left: 12px; bottom: 12px; z-index: 5; display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 6px 10px; background: color-mix(in srgb, var(--surface) 92%, transparent); border: 1px solid var(--rule); border-radius: 8px; font-size: 12.5px; color: var(--ink-soft); }
+.clegend { position: absolute; left: 12px; bottom: 12px; z-index: 5; pointer-events: none; display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 6px 10px; background: color-mix(in srgb, var(--surface) 92%, transparent); border: 1px solid var(--rule); border-radius: 8px; font-size: 12.5px; color: var(--ink-soft); }
 .clegend__row { display: flex; align-items: center; gap: 6px; }
 .clegend__line { stroke: var(--ink-soft); stroke-width: 1.6; }
 .clegend__line--later { stroke-dasharray: 5 4; }
@@ -417,7 +431,8 @@ button.changes__row:hover { background: var(--ground); }
 
 /* ------------------------------------------------------------- the one side panel */
 .sidepanel { position: absolute; top: 0; right: 0; bottom: 0; z-index: 10; width: 400px; display: flex; flex-direction: column; background: var(--paper); border-left: 1px solid var(--rule); box-shadow: -10px 0 28px var(--shadow); }
-.sidepanel > aside { flex: 1; min-height: 0; overflow: auto; border-left: 0; }
+/* Positioned, so what only screen readers get stays inside its scroll and never scrolls the page. */
+.sidepanel > aside { position: relative; flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; border-left: 0; }
 .sidepanel__back { flex: none; border: 0; border-bottom: 1px solid var(--rule); background: var(--lit); color: var(--select); text-align: left; padding: 10px 18px; cursor: pointer; font-weight: 500; }
 .panel { padding: 16px 18px 28px; display: flex; flex-direction: column; gap: 18px; }
 .panel__head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
@@ -451,13 +466,25 @@ button.changes__row:hover { background: var(--ground); }
   .top { flex-wrap: wrap; padding: 8px 12px; gap: 8px; }
   .top__find { order: 5; width: 100%; }
   .acct__source, .top__history { display: none; }
-  .rail { display: flex; gap: 4px; overflow-x: auto; padding: 6px 8px; border-right: 0; border-bottom: 1px solid var(--rule); }
+  .rail { display: flex; gap: 4px; overflow-x: auto; padding: 6px 48px 6px 8px; border-right: 0; border-bottom: 1px solid var(--rule); mask-image: linear-gradient(to right, #000 85%, transparent); }
   .rail__h { display: none; }
   .rail__item { flex: none; width: auto; white-space: nowrap; }
   .rail__meta { display: none; }
   .stage { min-height: 60vh; }
-  .sidepanel { position: fixed; top: auto; left: 0; height: 62vh; width: auto; border-left: 0; border-top: 1px solid var(--rule); }
+  /* Its height is SHEET in App.tsx: the diagram frames what is open above it. */
+  .sidepanel { position: fixed; top: auto; left: 0; height: 50vh; width: auto; border-left: 0; border-top: 1px solid var(--rule); }
   .clegend { display: none; }
+}
+.top__short { display: none; }
+/* A phone: the top bar is two rows, the diagram keeps the rest. Export writes files a phone has no use for. */
+@media (max-width: 600px) {
+  .top { gap: 6px; }
+  .top__long { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .top__short { display: inline; }
+  .top__end { display: contents; }
+  .top__find { order: 5; flex: 1 1 60%; width: auto; min-width: 0; }
+  .top__get { order: 6; }
+  .exports { display: none; }
 }
 
 /* ------------------------------------------------------------- component panel */
@@ -471,6 +498,7 @@ button.changes__row:hover { background: var(--ground); }
 .details__meta dt { color: var(--muted); }
 .details__meta dd { margin: 0; }
 .details__actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.details__copy { color: var(--ink-soft); text-decoration-color: var(--rule); }
 .details__actions .btn { border-color: var(--rule); }
 .details__actions .btn[aria-pressed="true"] { border-color: var(--alarm); color: var(--alarm); }
 .details__attention { display: flex; flex-direction: column; gap: 8px; }
@@ -486,14 +514,16 @@ button.changes__row:hover { background: var(--ground); }
 
 .steps__facts { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
 .steps__facts li { padding-left: 10px; border-left: 3px solid var(--rule); }
-.steps__facts li:first-child { border-left-color: var(--alarm); }
 .steps__facts li.is-bad { border-left-color: var(--alarm); }
+.steps__facts li.is-warn { border-left-color: var(--warn); }
 .steps__errors { font-size: 12px; color: var(--on-ink); background: var(--alarm); border-radius: 8px; padding: 0 6px; margin-left: 4px; white-space: nowrap; }
 .evidence { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; font-size: 14px; }
 .evidence p { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: baseline; }
 .evidence__how { list-style: none; margin: 4px 0 0; padding-left: 10px; border-left: 2px solid var(--rule); font-size: 13px; color: var(--ink-soft); }
 .connection h2 { font-size: 20px; }
 .connection h2 .linkish { font: inherit; color: var(--ink); text-decoration-color: var(--rule); }
+.connection__verb { font-weight: 400; color: var(--ink-soft); }
+.connection .plain { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
 .apppanel__code { align-self: flex-start; border-color: var(--rule); }
 .top__get { text-decoration: none; display: inline-flex; align-items: center; background: var(--surface); color: var(--select); border-color: var(--select); }
 .evidence__how li { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: baseline; margin-top: 3px; }
@@ -502,8 +532,6 @@ button.changes__row:hover { background: var(--ground); }
 /* What the scan couldn't place is said quietly: it is a gap in what was read, not a tier. */
 .cbox--subnets { border-color: var(--rule); background: color-mix(in srgb, var(--ink) 4%, transparent); }
 .cbox--subnets .cbox__label strong { font-weight: 500; color: var(--muted); }
-.clegend__toggle { border: 1px solid var(--rule); background: var(--surface); border-radius: 6px; padding: 1px 8px; font: inherit; color: var(--ink-soft); cursor: pointer; }
-.clegend__toggle:hover, .clegend__toggle.is-on { border-color: var(--ink-soft); color: var(--ink); }
 .steps__msg { font-size: 12px; overflow-wrap: anywhere; }
 .h3--with { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
 .h3--with .linkish { font: 400 12.5px var(--sans); text-transform: none; letter-spacing: 0; }
@@ -520,14 +548,42 @@ button.changes__row:hover { background: var(--ground); }
 .design__card { display: grid; gap: 10px; padding: 12px; border-radius: 8px; background: var(--lit); box-shadow: inset 3px 0 0 var(--select); }
 .design__cardhead { display: flex; justify-content: space-between; align-items: baseline; }
 .design__connect { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.design__connect select { flex: 1 1 120px; }
+.design__connect select, .design__choice { flex: 1 1 120px; }
+.design__choice { font-size: 14px; }
 .design__line { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 3px 6px; border-radius: 6px; font-size: 14px; }
 .design__undo { padding: 6px 10px; border-radius: 6px; background: var(--ground); }
 .design__note { display: flex; gap: 8px; align-items: flex-start; padding: 8px 10px; border-radius: 6px; background: var(--ground); color: var(--ink-soft); }
+.design__note p { margin: 0; }
+.design__note p + p, .design__note p + button { margin-top: 4px; }
 .design__files { display: flex; flex-wrap: wrap; gap: 4px; margin: 8px 0 6px; }
 .design__files button { border: 1px solid var(--rule); background: var(--surface); color: var(--ink-soft); border-radius: 6px; padding: 3px 8px; font-size: 12.5px; cursor: pointer; }
 .design__files button.is-on { border-color: var(--select); color: var(--ink); background: var(--lit); }
-.design__file, .design__cli { font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--ground); border: 1px solid var(--rule); border-radius: 6px; padding: 10px; overflow: auto; white-space: pre; margin-bottom: 10px; }
+.design__file { font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--ground); border: 1px solid var(--rule); border-radius: 6px; padding: 10px; overflow: auto; white-space: pre; margin-bottom: 10px; }
 .design__file { max-height: 320px; }
+.design__cli, .design__sample { margin: 0 0 10px; }
+.design__sample summary { cursor: pointer; color: var(--ink-soft); }
+.design__cli summary { cursor: pointer; color: var(--ink-soft); }
 .design__code code { font: 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--ground); padding: 1px 5px; border-radius: 4px; }
 .design__again summary { cursor: pointer; color: var(--ink-soft); font-size: 13.5px; margin-bottom: 8px; }
+.design__refused { flex-basis: 100%; margin: 2px 0 0; }
+.design__refused summary { cursor: pointer; }
+.design__refused ul { margin: 4px 0 0; padding-left: 16px; }
+.design__refused li + li { margin-top: 2px; }
+.details__breaks { margin: 8px 0 0; }
+/* A word on what changed by itself, over the top of the diagram. */
+.notice { position: absolute; top: 12px; left: 16px; z-index: 6; max-width: min(560px, calc(100% - 32px)); margin: 0; padding: 6px 12px; background: var(--surface); border: 1px solid var(--rule); border-radius: 8px; box-shadow: 0 2px 10px color-mix(in srgb, var(--ink) 10%, transparent); color: var(--ink); }
+.notice--now { max-width: min(760px, calc(100% - 32px)); border-left: 3px solid var(--alarm); }
+.notice--now strong { color: var(--alarm); }
+ul.design__refused { padding-left: 16px; }
+.design__again-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 0; }
+.design__get { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+/* A line's step number or label: above every line, lit ones included (React Flow raises a line
+   between components in a box), at the readable scale. */
+.react-flow__edgelabel-renderer { z-index: 1000; }
+.cmark { position: absolute; left: 0; top: 0; transform-origin: 0 0; pointer-events: all; cursor: pointer; white-space: nowrap; }
+.cmark--badge { min-width: 22px; height: 22px; padding: 0 7px; box-sizing: border-box; border-radius: 11px; border: 1.5px solid var(--surface); background: var(--select); color: var(--on-ink); font: 700 12px/19px var(--sans); text-align: center; }
+.cmark--badge.is-failing { background: var(--alarm); }
+.cmark--badge.is-hot { background: var(--focus); }
+.cmark--label { height: 18px; padding: 0 6px; box-sizing: border-box; border-radius: 4px; border: 1px solid var(--rule); background: var(--on-ink); color: var(--ink-soft); font: 500 11px/16px var(--sans); }
+.design__cli summary { cursor: pointer; color: var(--ink-soft); }
+.design__cli[open] > * + * { margin-top: 8px; }

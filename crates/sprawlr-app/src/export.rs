@@ -36,9 +36,8 @@ pub async fn export_code<S: ConfigSource>(
 
 /// The code a drawn design implies. No AWS call: nothing exists yet to read.
 pub fn design_code(d: &Design, date: &str) -> anyhow::Result<CodeExport> {
-    design::check(d).map_err(anyhow::Error::msg)?;
-    let (files, e) = design::code(d, date);
-    Ok(CodeExport { files, summary: sprawlr_iac::summary(&e) })
+    let (files, summary) = design::write(d, date).map_err(anyhow::Error::msg)?;
+    Ok(CodeExport { files, summary })
 }
 
 #[cfg(test)]

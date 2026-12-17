@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import demo from "../demo/demo-snapshot.json";
-import { backTo, buildIndex, fromHash, HOME, insightsOf, panelFor, placeIn, popped, pushed, resolve, startAt, stepBack, toHash, type Snapshot, type Whereabouts } from ".";
+import { backTo, buildIndex, fromHash, HOME, insightsOf, panelFor, placeIn, switchedTo, popped, pushed, resolve, startAt, stepBack, toHash, type Snapshot, type Whereabouts } from ".";
 
 const snap = demo as unknown as Snapshot;
 const ix = buildIndex(snap);
@@ -26,6 +26,17 @@ describe("whereabouts in the URL", () => {
     expect(toHash(at({ kind: "overview" }, null, true))).toBe("#/?show=attention");
   });
 
+  it("carry the environment shown, every environment included, so a reload or a shared link keeps it", () => {
+    const api = byName("checkout-api").id;
+    const inDev: Whereabouts = { ...at({ kind: "app", name: "checkout" }, api), env: "dev" };
+    const everywhere: Whereabouts = { ...HOME, env: null };
+    expect(fromHash(toHash(inDev))).toEqual(inDev);
+    expect(fromHash(toHash(everywhere))).toEqual(everywhere);
+    expect(toHash({ ...HOME, env: "prod" })).toBe("#/?env=prod");
+    expect(toHash(everywhere)).toBe("#/?env=all");
+    expect(fromHash("#/").env).toBeUndefined();
+  });
+
   it("fall back to the whole account for a hash they do not know or cannot decode", () => {
     expect(fromHash("")).toEqual(HOME);
     expect(fromHash("#/nowhere/x")).toEqual(HOME);
@@ -44,6 +55,11 @@ describe("resolve", () => {
   it("keeps what the snapshot on screen has", () => {
     const role = byName("checkout-api-task-role").id;
     expect(resolve(ix, flows, at({ kind: "app", name: "checkout" }, role))).toEqual(at({ kind: "app", name: "checkout" }, role));
+  });
+
+  it("keeps the environment it names", () => {
+    expect(resolve(ix, flows, { ...at({ kind: "app", name: "checkout" }), env: "dev" }).env).toBe("dev");
+    expect(resolve(ix, flows, { ...at({ kind: "app", name: "nope" }), env: null })).toEqual({ ...HOME, env: null });
   });
 
   it("leaves a design's selection to the design: it is not in the account", () => {
@@ -65,6 +81,27 @@ describe("Escape", () => {
     expect(stepBack(at(flow, null, true))).toEqual(at(flow));
     expect(stepBack(at(flow))).toEqual(HOME);
     expect(stepBack(HOME)).toBeNull();
+  });
+
+  it("leaves a design only from its panel: Escape lets go of what is picked, no more", () => {
+    expect(stepBack(at({ kind: "design" }, "c1"))).toEqual(at({ kind: "design" }));
+    expect(stepBack(at({ kind: "design" }))).toBeNull();
+  });
+
+  it("closes a line first, back to the component it was opened from", () => {
+    const api = byName("checkout-api").id;
+    const withLine = { ...at({ kind: "overview" }, api), line: "a>b" };
+    expect(fromHash(toHash(withLine))).toEqual(withLine);
+    expect(stepBack(withLine)).toEqual(at({ kind: "overview" }, api));
+  });
+
+  it("goes back to the list a place was opened from, as its back link does", () => {
+    const flow = { kind: "flow" as const, id: flows[0].id };
+    const list = at({ kind: "overview" }, null, true);
+    const api = byName("checkout-api").id;
+    // A component open in it closes first; then the list comes back, not the whole account.
+    expect(stepBack(at(flow, api), list)).toEqual(at(flow));
+    expect(stepBack(at(flow), list)).toEqual(list);
   });
 });
 
@@ -118,5 +155,33 @@ describe("switching environment", () => {
     expect(placeIn(ix, flows, { kind: "app", name: "billing" }, "dev")).toBe(false);
     expect(placeIn(ix, flows, { kind: "app", name: "reporting" }, "dev")).toBe(true);
     expect(placeIn(ix, flows, { kind: "overview" }, "dev")).toBe(true);
+  });
+});
+
+describe("where switching environment lands", () => {
+  const web = () => flows.find((f) => f.name === "Web requests to checkout")!;
+  const inEnv = (name: string, env: string) => snap.nodes.find((n) => n.name === name && n.env?.value === env)!.id;
+
+  it("opens the same component of the other environment, when it has one", () => {
+    const to = switchedTo(ix, flows, at({ kind: "overview" }, inEnv("checkout-api", "prod")), "dev");
+    expect(to.here.selected).toBe(inEnv("checkout-api", "dev"));
+    expect(to.closed).toBeNull();
+  });
+
+  it("says what closes when the other environment has nothing of it", () => {
+    const db = switchedTo(ix, flows, at({ kind: "overview" }, inEnv("checkout-orders-db", "prod")), "dev");
+    expect(db.here.selected).toBeNull();
+    expect(db.closed).toBe("checkout-orders-db");
+    const flow = switchedTo(ix, flows, at({ kind: "flow", id: web().id }), "dev");
+    expect(flow.here.place).toEqual({ kind: "overview" });
+    expect(flow.closed).toBe("Web requests to checkout");
+  });
+
+  it("comes back to where the environment was left", () => {
+    const left = at({ kind: "flow", id: web().id }, inEnv("checkout-api", "prod"));
+    expect(switchedTo(ix, flows, at({ kind: "overview" }), "prod", left)).toEqual({ here: left, closed: null });
+    // Left where the snapshot no longer has it: as if never left.
+    const gone = at({ kind: "flow", id: "nope" });
+    expect(switchedTo(ix, flows, at({ kind: "overview" }), "prod", gone).here.place).toEqual({ kind: "overview" });
   });
 });

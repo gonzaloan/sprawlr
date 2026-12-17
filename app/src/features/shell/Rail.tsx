@@ -1,20 +1,23 @@
-import { fmtCount, type AppSummary, type Flow, type Place } from "../../domain";
+import { flowLabel, runsSaid, type AppSummary, type Flow, type Place } from "../../domain";
 import { Dot } from "../../ui/Dot";
 
 interface Props {
   place: Place;
   flows: Flow[];
   /** "alarm" when a flow's caller sees errors, "warning" when they stay in the background. */
-  flowHealth: Map<string, "alarm" | "warning">;
+  /** Each flow's mark: as the most urgent item about it, said by their titles. */
+  flowHealth: Map<string, { tone: "alarm" | "warning"; said: string }>;
   apps: AppSummary[];
   /** Red when something in the app is to act on now, amber when only to plan for. */
   appTones: Map<string, "alarm" | "warning" | null>;
   onPlace: (p: Place) => void;
+  /** The environment shown: a flow's name doesn't repeat it. */
+  env: string | null;
 }
 
 /** Where to look: the whole account, a flow drawn as numbered steps, or an app lit up; or a service to draw. Picking one
  *  frames it, even the one on screen; × and Escape close it. */
-export function Rail({ place, flows, flowHealth, apps, appTones, onPlace }: Props) {
+export function Rail({ place, flows, flowHealth, apps, appTones, onPlace, env }: Props) {
   const on = (p: Place) => JSON.stringify(p) === JSON.stringify(place);
   return (
     <nav className="rail" aria-label="Flows and apps">
@@ -41,13 +44,13 @@ export function Rail({ place, flows, flowHealth, apps, appTones, onPlace }: Prop
                 <span className="rail__name">
                   {flowHealth.has(f.id) && (
                     <Dot
-                      tone={flowHealth.get(f.id)!}
-                      label={`${fmtCount(f.errors_24h)} errors a day${flowHealth.get(f.id) === "alarm" ? ", the caller sees some" : ", in the background"}`}
+                      tone={flowHealth.get(f.id)!.tone}
+                      label={flowHealth.get(f.id)!.said}
                     />
                   )}
-                  {f.name}
+                  {flowLabel(f, env)}
                 </span>
-                {f.runs_24h !== null && <span className="rail__meta">{fmtCount(f.runs_24h)}/day</span>}
+                {f.runs_24h !== null && <span className="rail__meta">{runsSaid(f)}</span>}
               </button>
             );
           })}

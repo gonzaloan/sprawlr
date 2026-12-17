@@ -1,6 +1,6 @@
 {
   "AWSTemplateFormatVersion": "2010-09-09",
-  "Description": "Orders: written by sprawlr on 2026-11-30 from a design. Tables and buckets are kept if the stack is deleted.",
+  "Description": "Orders: written by sprawlr from a design. Tables and buckets are kept if the stack is deleted.",
   "Outputs": {
     "OrdersApiUrl": {
       "Description": "The URL of orders-api",
@@ -18,7 +18,6 @@
         "Code": {
           "ZipFile": "exports.handler = async (event) => {\n  console.log(JSON.stringify(event));\n  return { statusCode: 200, body: \"ok\" };\n};\n"
         },
-        "FunctionName": "audit",
         "Handler": "index.handler",
         "Role": {
           "Fn::GetAtt": [
@@ -111,7 +110,6 @@
             }
           }
         },
-        "FunctionName": "create-order",
         "Handler": "index.handler",
         "Role": {
           "Fn::GetAtt": [
@@ -135,7 +133,15 @@
           "Fn::Join": [
             "",
             [
-              "arn:aws:execute-api:us-east-1:",
+              "arn:",
+              {
+                "Ref": "AWS::Partition"
+              },
+              ":execute-api:",
+              {
+                "Ref": "AWS::Region"
+              },
+              ":",
               {
                 "Ref": "AWS::AccountId"
               },
@@ -254,7 +260,22 @@
     },
     "Emails": {
       "Properties": {
-        "QueueName": "emails"
+        "RedrivePolicy": {
+          "deadLetterTargetArn": {
+            "Fn::GetAtt": [
+              "EmailsDlq",
+              "Arn"
+            ]
+          },
+          "maxReceiveCount": 5
+        },
+        "VisibilityTimeout": 60
+      },
+      "Type": "AWS::SQS::Queue"
+    },
+    "EmailsDlq": {
+      "Properties": {
+        "MessageRetentionPeriod": 1209600
       },
       "Type": "AWS::SQS::Queue"
     },
@@ -313,9 +334,6 @@
       "Type": "AWS::Lambda::EventSourceMapping"
     },
     "OrderEvents": {
-      "Properties": {
-        "TopicName": "order-events"
-      },
       "Type": "AWS::SNS::Topic"
     },
     "OrderEventsToAudit": {
@@ -369,8 +387,7 @@
             "AttributeName": "id",
             "KeyType": "HASH"
           }
-        ],
-        "TableName": "orders"
+        ]
       },
       "Type": "AWS::DynamoDB::Table",
       "UpdateReplacePolicy": "Retain"
@@ -431,7 +448,6 @@
             }
           }
         },
-        "FunctionName": "price-order",
         "Handler": "index.handler",
         "Role": {
           "Fn::GetAtt": [
@@ -506,7 +522,6 @@
             }
           }
         },
-        "FunctionName": "send-email",
         "Handler": "index.handler",
         "Role": {
           "Fn::GetAtt": [

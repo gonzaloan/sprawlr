@@ -32,7 +32,7 @@ The file is read again when it changes.
 claude mcp add sprawlr -- sprawlr-mcp
 > why is checkout failing?
   → why_failing → "Errors start at InvoiceProcessor … Most common in its logs: “Timeout calling
-    https://api.stripe.com/v1/invoices after <n> ms” (19 of 26)"
+    https://api.stripe.com/v1/invoices after N ms” (19 of 26)"
 ```
 
 Names are matched by id, name, displayed name or part of it. "checkout" resolves to the production flow when only one production flow matches. An unknown or ambiguous name is a tool error that lists the candidates or points to `find_resources`.

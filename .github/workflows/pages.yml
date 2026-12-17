@@ -4,7 +4,7 @@ name: Demo
 on:
   push:
     branches: [main]
-    paths: ["app/**", ".github/workflows/pages.yml"]
+    paths: ["app/**", "crates/sprawlr-iac/**", "crates/sprawlr-wasm/**", "crates/sprawlr-domain/**", "examples/demo-design/**", "Cargo.toml", "Cargo.lock", ".github/workflows/pages.yml"]
   workflow_dispatch:
 
 permissions:
@@ -27,7 +27,13 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: app/package-lock.json
+      # The design generator runs in the page, compiled from crates/sprawlr-wasm.
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
       - run: npm ci
+      - run: npm run wasm
       - run: npm test
       # Served from https://gonzaloan.github.io/sprawlr/, so assets live under /sprawlr/.
       - run: npm run build -- --base /sprawlr/

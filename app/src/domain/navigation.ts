@@ -1,7 +1,7 @@
 // The apps the rail lists, with how many components, environments, findings and their worst health.
 import type { Finding } from "./types";
 import { type Index, inEnv } from "./graph";
-import { envName } from "./vocabulary";
+import { envName, layerOf } from "./vocabulary";
 
 export interface AppSummary {
   name: string;
@@ -18,7 +18,8 @@ export function apps(ix: Index, env: string | null, fs: Finding[]): AppSummary[]
   for (const n of ix.snap.nodes) {
     if (!n.app || !inEnv(n, env)) continue;
     const s = m.get(n.app.value) ?? { name: n.app.value, count: 0, envs: [], findings: 0, health: "unknown" };
-    s.count++;
+    // Roles, keys and secrets aren't drawn: the components they set up name them.
+    if (layerOf(n) !== "identity") s.count++;
     s.findings += fByNode.get(n.id) ?? 0;
     if (n.env && !s.envs.includes(envName(n.env.value))) s.envs.push(envName(n.env.value));
     const rank = { unknown: 0, ok: 1, warning: 2, alarm: 3 } as const;

@@ -361,7 +361,7 @@ mod tests {
         std::fs::write(picked.join("notes.txt"), "mine").unwrap();
         let path = picked.to_string_lossy().to_string();
         let saved = save_design_code(design(), path.clone()).unwrap();
-        assert_eq!(saved.summary.resources, 22);
+        assert_eq!(saved.summary.resources, 23);
         assert_eq!(std::path::PathBuf::from(&saved.dir), picked.join("orders"));
         for file in ["README.md", "design.json", "terraform/outputs.tf", "cloudformation/orders.json"] {
             assert!(picked.join("orders").join(file).exists(), "{file} was not written");

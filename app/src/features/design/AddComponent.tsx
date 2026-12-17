@@ -9,29 +9,46 @@ import {
 } from "../../domain";
 import { AWS_NAME, type Change } from "./shared";
 
+// Names unlike the example design's (orders), so its code never reads as this drawing's.
 const EXAMPLE: Record<DesignKind, string> = {
-  http_api: "orders-api",
-  lambda_function: "create-order",
-  sqs_queue: "order-jobs",
-  sns_topic: "order-events",
-  event_bus: "orders-bus",
-  dynamo_table: "orders",
-  s3_bucket: "receipts" };
-export function AddComponent({ design, onChange }: { design: Design; onChange: Change }) {
+  http_api: "signup-api",
+  lambda_function: "create-user",
+  sqs_queue: "welcome-jobs",
+  sns_topic: "user-events",
+  event_bus: "users-bus",
+  dynamo_table: "users",
+  s3_bucket: "avatars",
+};
+/** Adds a component and picks it, so connecting it is the next thing on the panel. */
+export function AddComponent({
+  design,
+  onChange,
+  onAdded,
+}: {
+  design: Design;
+  onChange: Change;
+  onAdded: (id: string) => void;
+}) {
   const [kind, setKind] = useState<DesignKind>("lambda_function");
   const [name, setName] = useState("");
   const problem = name ? nameProblem(design, kind, name) : null;
   const add = (e: FormEvent) => {
     e.preventDefault();
     if (!name || problem) return;
-    onChange(addComponent(design, kind, name));
+    const next = addComponent(design, kind, name);
+    onChange(next);
+    onAdded(next.components[next.components.length - 1].id);
     setName("");
   };
   return (
     <section>
       <h3>Add a component</h3>
       <form className="design__row" onSubmit={add}>
-        <select aria-label="Kind" value={kind} onChange={(e) => setKind(e.target.value as DesignKind)}>
+        <select
+          aria-label="Kind"
+          value={kind}
+          onChange={(e) => setKind(e.target.value as DesignKind)}
+        >
           {DESIGN_KINDS.map((k) => (
             <option key={k.kind} value={k.kind}>
               {k.label}

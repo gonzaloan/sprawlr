@@ -526,7 +526,11 @@ pub fn why_failing(s: &Snapshot, app: Option<&str>) -> Result<FailureAnswer, Loo
         .collect();
     let flows_with_errors = flows(s)
         .into_iter()
-        .filter(|f| f.errors_24h > 0.0 && app.is_none_or(|a| f.app.as_deref().is_some_and(|x| x.eq_ignore_ascii_case(a))))
+        // At least one a day, as the status counts them: a share of a shared component's can be a sliver.
+        .filter(|f| {
+            f.errors_24h >= sprawlr_domain::insights::LEAST_ERRORS
+                && app.is_none_or(|a| f.app.as_deref().is_some_and(|x| x.eq_ignore_ascii_case(a)))
+        })
         .collect();
     Ok(FailureAnswer { origins, failing, flows_with_errors })
 }
@@ -728,7 +732,9 @@ mod tests {
     #[test]
     fn failures_name_the_origin_and_the_message() {
         let a = why_failing(&demo(), None).unwrap();
-        assert!(a.origins[0].starts_with("Errors start at InvoiceProcessor"));
+        // What checkout's callers see first; InvoiceProcessor's failures happen in the background.
+        assert!(a.origins[0].starts_with("Errors start at checkout-api"), "{:?}", a.origins);
+        assert!(a.origins.iter().any(|o| o.starts_with("In the background, errors start at InvoiceProcessor")), "{:?}", a.origins);
         assert!(a
             .failing
             .iter()

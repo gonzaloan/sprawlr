@@ -151,6 +151,17 @@ pub fn unique(name: String, taken: &mut std::collections::BTreeSet<String>, sepa
     candidate
 }
 
+/// `aws`, or the partition of the GovCloud and China regions.
+pub fn partition(region: &str) -> &'static str {
+    if region.starts_with("us-gov-") {
+        "aws-us-gov"
+    } else if region.starts_with("cn-") {
+        "aws-cn"
+    } else {
+        "aws"
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

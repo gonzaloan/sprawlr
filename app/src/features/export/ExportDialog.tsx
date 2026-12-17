@@ -1,10 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { exportError, type ExportScope, type Snapshot } from "../../domain";
-import { useBackend } from "../../platform";
+import { LINKS, useBackend } from "../../platform";
 import type { ExportResult } from "../../platform/backend";
 import { ExportOutcome } from "./ExportOutcome";
-
-const EXAMPLE = "https://github.com/gonzaloan/sprawlr/tree/main/examples/demo-export";
 
 interface Props {
   scope: ExportScope;
@@ -122,7 +120,7 @@ export function ExportDialog({ scope, snapshot, demo, onClose }: Props) {
             to a folder. Values that could be secrets are never written.
           </p>
           <p>
-            <a href={EXAMPLE} target="_blank" rel="noreferrer">
+            <a href={LINKS.demoExport} target="_blank" rel="noreferrer">
               See what it writes for this demo account
             </a>
             .

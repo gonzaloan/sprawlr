@@ -76,10 +76,10 @@ export interface Backend {
     saveDocsToFolder: boolean;
     /** Export as code: reads each resource's configuration again and writes a folder. */
     exportCode: boolean;
-    /** Write the code a drawn design implies. */
-    designCode: boolean;
+    /** A design's code is saved to a folder the person picks; otherwise it downloads as a .zip. */
+    designToFolder: boolean;
     tray: boolean;
-    /** Back and Forward from the keyboard and mouse must be handled by the UI (a browser does it itself). */
+    /** Back and Forward (buttons, keyboard, mouse) must be handled by the UI: a browser has its own. */
     historyKeys: boolean;
   };
   /** Which window this UI is: the full app, or the tray popover. */

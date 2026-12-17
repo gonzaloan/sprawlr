@@ -28,6 +28,10 @@ pub enum Val {
     /// The account of the resource this ARN reference points at: `AWS::AccountId` in
     /// CloudFormation, read from the ARN in Terraform (the awscc provider has no caller identity).
     Account(Reference),
+    /// The region the code is deployed to: `AWS::Region` in CloudFormation, the provider's in Terraform.
+    Region,
+    /// The partition of that region (`aws`, `aws-cn`…): `AWS::Partition` in CloudFormation, the provider region's in Terraform.
+    Partition,
 }
 
 /// Another resource of the export, where its identifier or one of its attributes was written.
@@ -159,6 +163,14 @@ impl Export {
     /// no name taken by what was deleted.
     pub fn retains(&self, type_name: &str) -> bool {
         self.writes_imports() || HOLDS_DATA.contains(&type_name)
+    }
+
+    /// " on 2026-11-27" for what was read that day; nothing for a design, whose code is the same any day.
+    pub fn written_on(&self) -> String {
+        match self.origin {
+            Origin::Account { .. } => format!(" on {}", self.date),
+            Origin::Design { .. } => String::new(),
+        }
     }
 
     /// " from the configuration of account 111122223333", or " from a design".

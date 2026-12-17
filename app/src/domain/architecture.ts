@@ -1,7 +1,7 @@
 // Where things run, drawn the way an AWS architecture diagram does: the internet, edge services,
 // then each region with its VPCs (availability zones by subnet tier) and what runs outside them.
 // Placement only: every fact comes from the snapshot.
-import { inEnv, vpcOf, type Index } from "./graph";
+import { GATEWAYS, inEnv, vpcOf, type Index } from "./graph";
 import type { ArchNode, Layer } from "./types";
 import type { View, ViewNode } from "./views";
 import { displayName, layerOf } from "./vocabulary";
@@ -82,8 +82,6 @@ export interface Architecture {
 
 const EDGE_KINDS = new Set(["cloud_front", "route53_zone"]);
 const ACCOUNT_WIDE = new Set(["iam_role", "iam_policy"]);
-/** Network pieces an architecture diagram draws in their VPC, though the map leaves them out. */
-const GATEWAYS = new Set(["nat_gateway", "internet_gateway", "vpc_endpoint"]);
 /** Kinds that can run in several zones, so having subnets in one is worth saying. */
 const CAN_SPAN = new Set(["ecs_service", "load_balancer", "rds_cluster", "rds_instance", "elasti_cache", "eks_cluster"]);
 
@@ -142,6 +140,21 @@ export function zonesOf(ix: Index, n: ArchNode): string[] {
   const vpc = vpcOf(ix, n);
   if (!vpc) return [];
   return [...new Set(subnetsOf(n, subnetsIn(ix, vpc)).map(zoneOf).filter(Boolean))].sort();
+}
+
+/** Where the kinds drawn outside every region run, in words: the edge ones and the account-wide ones. */
+const globalAt = (type: string): string | null =>
+  type === "route53_zone" ? "Global, as Route 53 is" : EDGE_KINDS.has(type) ? "Global, at AWS edge locations" : ACCOUNT_WIDE.has(type) ? "Global, as IAM is" : null;
+
+/** Where a component runs, as its panel says it: the VPC, the region and the zones, or why there are none. */
+export function whereItRuns(ix: Index, n: ArchNode): string {
+  if (n.kind.type === "internet") return "Anyone on the internet";
+  if (layerOf(n) === "external") return "Outside your AWS account";
+  const global = globalAt(n.kind.type);
+  if (global) return global;
+  const vpc = vpcOf(ix, n);
+  const zones = zonesOf(ix, n);
+  return [vpc ? vpc.name : "No VPC", n.region, zones.length > 1 ? `${zones.length} AZs` : zones[0]].filter(Boolean).join(", ");
 }
 
 function noteFor(n: ArchNode, zones: number, vpcZones: number): ZoneNote | undefined {

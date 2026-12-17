@@ -33,15 +33,21 @@ export function ExportItems({ snapshot, demo, code, onCode }: Props) {
         </button>
       ) : (
         <a className="exportitems__opt" href={LINKS.demoDocs} target="_blank" rel="noreferrer">
-          <strong>Documentation</strong>
-          <span className="muted small">The demo account's pages, as the desktop app writes them.</span>
+          <strong>Documentation ↗</strong>
+          <span className="muted small">What the desktop app writes for the demo account. Opens on GitHub.</span>
         </a>
       )}
-      {code ? (
+      {!backend.can.exportCode ? (
+        // Code is read from the account by the desktop app; here, what it writes for the demo account.
+        <a className="exportitems__opt" href={LINKS.demoExport} target="_blank" rel="noreferrer">
+          <strong>Code ↗</strong>
+          <span className="muted small">The Terraform and CloudFormation the desktop app reads from the demo account. Opens on GitHub.</span>
+        </a>
+      ) : code ? (
         <button className="exportitems__opt" onClick={onCode}>
           <strong>Code for {code.title}</strong>
           <span className="muted small">
-            Terraform and CloudFormation from each resource's live configuration, with the documentation.{demo ? " In the demo, from fictional configurations." : ""}
+            Terraform and CloudFormation from each resource's live configuration, with the documentation.{demo ? " For the demo, from fictional configurations." : ""}
           </span>
         </button>
       ) : (

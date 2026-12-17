@@ -42,7 +42,7 @@ fn template(e: &Export, name: &str, members: &[usize]) -> Value {
         ("AWSTemplateFormatVersion".to_string(), json!("2010-09-09")),
         (
             "Description".to_string(),
-            json!(format!("{}: written by sprawlr on {}{}.{kept}", capitalised(&e.title()), e.date, e.written_from())),
+            json!(format!("{}: written by sprawlr{}{}.{kept}", capitalised(&e.title()), e.written_on(), e.written_from())),
         ),
     ];
     let parameters: Vec<(String, Value)> = e
@@ -98,6 +98,8 @@ fn value(e: &Export, template: &str, v: &Val) -> Value {
         Val::Obj(_, m) => object(m.iter().map(|(k, x)| (k.clone(), value(e, template, x)))),
         Val::Input(i) => json!({ "Ref": e.inputs[*i].parameter }),
         Val::Account(_) => json!({ "Ref": "AWS::AccountId" }),
+        Val::Region => json!({ "Ref": "AWS::Region" }),
+        Val::Partition => json!({ "Ref": "AWS::Partition" }),
         Val::Join(parts) => json!({ "Fn::Join": ["", parts.iter().map(|x| value(e, template, x)).collect::<Vec<_>>()] }),
         // A reference across templates would need exports between stacks: the value stays.
         Val::Ref(r) if e.template_of(r.target) != template => json!(r.literal),

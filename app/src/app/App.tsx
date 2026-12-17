@@ -1,14 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useCamera } from "./useCamera";
 import { useWhereabouts } from "./useWhereabouts";
+import { usePanelFocus } from "./usePanelFocus";
 import type { Snapshot, Target } from "../domain";
 import { DEMO, useBackend } from "../platform";
 import {
+  actNow as actNowOf,
+  actNowText,
   apps as appSummaries,
   attentionOf,
   attentionTone,
   backTo as backToOf,
-  blastRadius,
+  breaksOnDiagram,
+  breakingTiles,
   buildIndex,
   displayName,
   canvasModel,
@@ -16,20 +20,28 @@ import {
   connectionOf,
   drawnFor,
   envChoices,
+  firstEnv,
+  fromHash,
   envName,
   exportScopeOf,
   flowErrors,
   flowSteps,
   flowsIn,
   groupOf,
+  drawnInAnother,
+  flowItems,
+  flowMarks,
+  notToldByFlow,
   HOME,
   insightsOf,
   lineFor,
   litBy,
+  ownLight,
   panelFor,
-  placeIn,
+  switchedTo,
   resolve,
   stepBack,
+  withoutLine,
   stepBadges,
   tileSignals,
   toHash,
@@ -39,6 +51,7 @@ import {
   type Whereabouts,
 } from "../domain";
 import { Briefing } from "../features/briefing/Briefing";
+import { forgetListPlace } from "../features/briefing/listPlace";
 import { Cleanup } from "../features/cleanup/Cleanup";
 import { AppPanel } from "../features/apps/AppPanel";
 import { CanvasView, type Lit } from "../features/canvas/CanvasView";
@@ -53,12 +66,16 @@ import { ScanPanel } from "../features/scan/ScanPanel";
 import { Rail } from "../features/shell/Rail";
 import { TopBar } from "../features/shell/TopBar";
 
-const DEMO_SOURCE = "Demo account";
+// Says on the first screen that what is drawn is made up.
+const DEMO_SOURCE = "Demo account (fictional)";
 const PANEL_WIDTH = 400;
 /** Drawing: the panel holds the code, so it is wider; a design has few tiles and fits beside it. */
 const DESIGN_PANEL_WIDTH = 600;
 /** Below this the panel is a sheet at the bottom and covers nothing on the right. */
 const NARROW = "(max-width: 900px)";
+// In a narrow window the panel is a sheet over the bottom of the screen (`.sidepanel` in styles.css).
+const SHEET = 0.5;
+const sheetHeight = () => Math.round(window.innerHeight * SHEET);
 
 export default function App() {
   const backend = useBackend();
@@ -68,18 +85,33 @@ export default function App() {
   const ix = useMemo(() => buildIndex(snap), [snap]);
   const ins = useMemo(() => insightsOf(snap), [snap]);
   const envs = useMemo(() => envChoices(ix), [ix]);
-  const [envPick, setEnv] = useState<string | null>(envs.includes("prod") ? "prod" : null);
+  // The environment a link or a reload names, else the first one.
+  const [envPick, setEnv] = useState<string | null>(() => {
+    const named = fromHash(window.location.hash).env;
+    return named === undefined ? firstEnv(envs) : named;
+  });
+  // A short word on what changed on its own: the environment switched for Find, a place another environment lacks closed.
+  const [notice, setNotice] = useState<{ text: string; action?: { label: string; run: () => void } } | null>(null);
+  // Find switched the environment to show what it found: closing it goes back to the one before.
+  const envBack = useRef<{ env: string; node: string } | null>(null);
+  // Where each environment was left, to come back to it.
+  const leftIn = useRef(new Map<string, Whereabouts>());
   // An environment this snapshot no longer offers (after a refresh or another scan) shows them all.
   const env = envPick && envs.includes(envPick) ? envPick : null;
-  const nav = useWhereabouts((w) => resolve(ix, ins.flows, w), backend.can.historyKeys);
+  const envNow = useRef(envPick);
+  envNow.current = envPick;
+  // Every step carries the environment shown, so a reload, a link, Back and Forward keep it.
+  const nav = useWhereabouts((w) => {
+    const k = resolve(ix, ins.flows, w);
+    return k.env === undefined ? { ...k, env: envNow.current } : k;
+  }, backend.can.historyKeys);
   const { place, selected, attention } = nav.here;
+  const selectedLine = nav.here.line ?? null;
 
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [kept, setKept] = useState<Set<string>>(new Set());
   const [hotStep, setHotStep] = useState<number | null>(null);
   const [hotItem, setHotItem] = useState<string[] | null>(null);
-  const [selectedLine, setSelectedLine] = useState<string | null>(null);
-  const [iamOnly, setIamOnly] = useState(false);
   const [blastOn, setBlastOn] = useState(false);
   const [exporting, setExporting] = useState(false);
 
@@ -123,12 +155,38 @@ export default function App() {
     if (n?.env && env && envName(n.env.value) !== env) setEnv(null);
   }, [selected, env, ix]);
 
+  // The environment picked here: the URL says so, on the same step. What it says is the pick, kept
+  // even while this snapshot lacks it, so a reload or another scan that has it shows it again.
+  useEffect(() => {
+    if (nav.here.env !== envPick) nav.replace({ ...nav.here, env: envPick });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [envPick]);
+  // Back or Forward to a step of another environment shows it. The URL is read only then and on
+  // opening, so the two never write each other.
+  const envInUrl = nav.here.env;
+  useEffect(() => {
+    if (nav.popped && envInUrl !== undefined) setEnv(envInUrl);
+  }, [envInUrl, nav.popped]);
+
   useEffect(() => setBlastOn(false), [selected]);
+  // What Find showed in another environment closes: the environment before comes back.
+  useEffect(() => {
+    const b = envBack.current;
+    if (!b || selected === b.node) return;
+    envBack.current = null;
+    setNotice(null);
+    if (!selected) setEnv(b.env);
+  }, [selected]);
+  // A word that needs no answer goes by itself.
+  useEffect(() => {
+    if (!notice || notice.action) return;
+    const t = setTimeout(() => setNotice(null), 5000);
+    return () => clearTimeout(t);
+  }, [notice]);
   // A line's panel belongs to the view it was opened in.
   const placeKey = JSON.stringify(place);
   // What the pointer lit in a list goes when the list does: a click on an item unmounts it before the pointer leaves.
   useEffect(() => {
-    setSelectedLine(null);
     setHotItem(null);
     setHotStep(null);
   }, [selected, placeKey, attention]);
@@ -140,16 +198,9 @@ export default function App() {
   const flows = useMemo(() => flowsIn(ins.flows, env), [ins, env]);
   const flow = place.kind === "flow" ? ins.flows.find((f) => f.id === place.id) : undefined;
   const steps = useMemo(() => (flow ? flowSteps(ix, flow) : []), [ix, flow]);
-  const flowHealth = useMemo(() => {
-    const m = new Map<string, "alarm" | "warning">();
-    for (const f of flows) {
-      if (!f.errors_24h) continue;
-      m.set(f.id, flowErrors(f, flowSteps(ix, f)).callerSees.length ? "alarm" : "warning");
-    }
-    return m;
-  }, [flows, ix]);
 
-  const model = useMemo(() => canvasModel(ix, { env, flows, expanded, open: kept, iamOnly }), [ix, env, flows, expanded, kept, iamOnly]);
+  // Connections only IAM allows are drawn for components known from IAM alone; a component's panel says the rest.
+  const model = useMemo(() => canvasModel(ix, { env, flows, expanded, open: kept }), [ix, env, flows, expanded, kept]);
 
   // A group opens for a flow or a selection that needs a member of it, and stays open so the
   // diagram doesn't jump back. Only then: anything else keeps the layout as it is.
@@ -163,24 +214,34 @@ export default function App() {
   const appShown = place.kind === "app" ? place.name : null;
   const unused = useMemo(() => unusedIn(ix, ins, env), [ix, ins, env]);
   const needsHere = useMemo(() => attentionOf(ix, ins, fs, { env, app: null }), [ix, ins, fs, env]);
+  const toActOn = useMemo(() => actNowOf(needsHere), [needsHere]);
+  // A flow is marked as the list marks what it is about, so the two never disagree.
+  const flowHealth = useMemo(() => flowMarks(flows, needsHere), [flows, needsHere]);
   const needs = useMemo(() => (appShown ? attentionOf(ix, ins, fs, { env, app: appShown }) : needsHere), [ix, ins, fs, env, appShown, needsHere]);
   const signals = useMemo(() => tileSignals(model, ix, needsHere.items, snap.changes), [model, ix, needsHere, snap]);
 
+  // What is probably not needed lights only what of it is drawn; when none is, the diagram stays as it is.
+  const cleanupLit = useMemo(() => {
+    const drawn = unused.flatMap((l) => drawnFor(model, ix, l.node));
+    return drawn.length ? litBy(model, ix, { nodes: drawn }) : null;
+  }, [model, ix, unused]);
+
   const lit: Lit | null = useMemo(() => {
     // An item of a list lights what it is about while the pointer is on it, over anything, without moving the diagram.
-    if (hotItem?.length) return { ...litBy(model, ix, { nodes: hotItem.flatMap((id) => drawnFor(model, ix, id)) })!, transient: true };
+    // One about nothing drawn here leaves the diagram as it is, rather than dimming all of it.
+    const hot = hotItem?.flatMap((id) => drawnFor(model, ix, id)) ?? [];
+    if (hot.length) return { ...litBy(model, ix, { nodes: hot })!, transient: true };
     const placeLit = flow
       ? litBy(model, ix, { flow, steps })
       : place.kind === "app"
         ? litBy(model, ix, { app: place.name })
         : place.kind === "cleanup"
-          ? litBy(model, ix, { nodes: unused.flatMap((l) => drawnFor(model, ix, l.node)) })
+          ? cleanupLit
           : null;
     // A component picked outside what the place lights is lit itself, so it never opens dimmed; closing it relights the place.
-    const outside = selected && !(placeLit && drawnFor(model, ix, selected).some((id) => placeLit.tiles.has(id)));
-    if (selected && outside) return { ...litBy(model, ix, { node: selected })!, labels: true };
-    return placeLit;
-  }, [model, ix, flow, steps, place, selected, unused, hotItem]);
+    const own = ownLight(model, ix, placeLit, selected);
+    return own ? { ...own, labels: true } : placeLit;
+  }, [model, ix, flow, steps, place, selected, cleanupLit, hotItem]);
 
   const badges = useMemo(() => (flow ? stepBadges(model, steps) : new Map<string, number[]>()), [model, flow, steps]);
   const hotLine = useMemo(() => (hotStep === null ? null : ([...badges.entries()].find(([, ns]) => ns.includes(hotStep))?.[0] ?? null)), [badges, hotStep]);
@@ -191,31 +252,49 @@ export default function App() {
     [badges, errors],
   );
   const connection = useMemo(() => (selectedLine ? connectionOf(model, ix, selectedLine) : null), [selectedLine, model, ix]);
+  // What the selected component's failure breaks: listed in its panel, ringed when asked.
+  const breaks = useMemo(() => (selected ? breaksOnDiagram(model, ix, selected) : []), [selected, model, ix]);
   const blast = useMemo(() => {
     if (!blastOn || !selected) return null;
-    return new Set([...blastRadius(ix, selected)].flatMap((id) => drawnFor(model, ix, id)));
+    return breakingTiles(model, ix, selected);
   }, [blastOn, selected, ix, model]);
 
   // Stable callbacks for the diagram's tiles: hovering must not rebuild every tile.
   const here = useRef(nav.here);
   here.current = nav.here;
   const navGo = nav.go;
-  const go = (w: Partial<Whereabouts>) => navGo({ ...here.current, ...w });
+  // Going anywhere else closes a line's panel.
+  const go = (w: Partial<Whereabouts>) => navGo({ ...withoutLine(here.current), ...w });
+  // A line's panel is a step of its own: Back closes it, as Escape and its back link do.
+  const openLine = useCallback((id: string | null) => navGo(id ? { ...here.current, line: id } : withoutLine(here.current)), [navGo]);
   // A flow or Probably not needed opened from What needs attention offers the way back to it.
   const [fromList, setFromList] = useState<{ place: string; origin: Whereabouts } | null>(null);
-  const pickPlace = (p: Place) => {
-    navGo({ place: p, selected: null, attention: false });
+  const pickPlace = (p: Place, selected: string | null = null) => {
+    navGo({ place: p, selected, attention: false });
     camera.reframe();
     setFromList(null);
   };
-  const openFromList = (p: Place) => {
+  // What needs attention opened from the rail or a link starts at its top; coming back from an item doesn't.
+  const openList = (w: Partial<Whereabouts>) => {
+    forgetListPlace();
+    go(w);
+  };
+  const openFromList = (p: Place, selected: string | null = null) => {
     // Back to the list exactly as it was: Back in history would reopen whatever was closed since.
     const origin = here.current;
-    pickPlace(p);
+    camera.leaveList();
+    pickPlace(p, selected);
     setFromList({ place: JSON.stringify(p), origin });
   };
 
-  const select = useCallback((id: string | null) => navGo({ ...here.current, selected: id }), [navGo]);
+  // Back to the list a place was opened from: the view it was left with comes back.
+  const toList = camera.backToList;
+  // In a drawing, picking a component is not a step of history: Back leaves the drawing, Undo undoes edits.
+  const select = useCallback(
+    (id: string | null) => (here.current.place.kind === "design" ? nav.replace : navGo)({ ...withoutLine(here.current), selected: id }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [navGo],
+  );
   // Opening a component from far out brings it and its neighbours close enough to read.
   const read = camera.read;
   const pick = useCallback(
@@ -225,15 +304,58 @@ export default function App() {
     },
     [select, read],
   );
+  // Back or Forward landing on another component brings it close too, as opening it did. Closing a
+  // line goes Back to the same component: that moves nothing.
+  const lastSelected = useRef(selected);
+  useEffect(() => {
+    const changed = lastSelected.current !== selected;
+    lastSelected.current = selected;
+    if (nav.popped && changed && selected) read(selected);
+  }, [nav.popped, selected, read]);
   const find = (id: string) => {
-    navGo({ place: { kind: "overview" }, selected: id, attention: false });
+    // Found in another environment: show them all before framing it, or the switch would frame the account again.
+    // Not drawn in this environment (another one's, or one with none that nothing here uses): all of them are shown.
+    const n = ix.byId.get(id);
+    // Another environment's resource switches to it; a role or a security group, never a tile, and
+    // one with no environment that isn't drawn here stay, and the panel says so.
+    const switching = !!(n?.env && env && drawnInAnother(n, env));
+    if (switching && n?.env) {
+      // Its own environment when it is one to switch to (calmer than redrawing them all), every one otherwise.
+      const own = envs.includes(envName(n.env.value)) ? envName(n.env.value) : null;
+      envBack.current = { env, node: id };
+      setEnv(own);
+      setNotice({
+        text: `${displayName(n)} is in ${envName(n.env.value)}: ${own ? `${own} is shown` : "every environment is shown"}.`,
+        action: { label: `Back to ${env}`, run: () => go({ selected: null }) },
+      });
+    }
+    // Found where the diagram is: picked in the place on screen (an app, a flow), so closing it goes back there.
+    navGo({ place: switching ? { kind: "overview" } : place, selected: id, attention: false });
     camera.find(id);
   };
   const openGroup = useCallback((id: string) => setExpanded((e) => new Set([...e, id])), []);
 
+  // Back in history landing on the list a place was opened from: its view comes back, as with Escape.
+  const lastPlace = useRef(placeKey);
+  useEffect(() => {
+    if (fromList && lastPlace.current === fromList.place && placeKey === JSON.stringify(fromList.origin.place)) toList();
+    lastPlace.current = placeKey;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [placeKey]);
+
   // Escape closes a line's panel, then the component, then what needs attention, then the flow or app.
-  const lineOpen = useRef(selectedLine);
-  lineOpen.current = selectedLine;
+  const cameFrom = useRef(fromList);
+  cameFrom.current = fromList;
+  // What Escape and a panel's × both do: close the panel on top, back to the list it came from if any.
+  const closeTop = useRef(() => {});
+  closeTop.current = () => {
+    const list = cameFrom.current;
+    const origin = list && list.place === JSON.stringify(here.current.place) ? list.origin : null;
+    const back = stepBack(here.current, origin);
+    if (back && back === origin) toList();
+    // In a drawing, letting go of a component is not a step Back would reopen.
+    if (back) (here.current.place.kind === "design" ? nav.replace : navGo)(back);
+  };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;
@@ -241,13 +363,11 @@ export default function App() {
       if (t instanceof HTMLElement && ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName)) return;
       // A dialog closes itself on Escape; the place behind it stays.
       if (document.querySelector("dialog[open]")) return;
-      if (lineOpen.current) return setSelectedLine(null);
-      const back = stepBack(here.current);
-      if (back) navGo(back);
+      closeTop.current();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [navGo]);
+  }, []);
 
   const load = (s: Snapshot, src: string, scanned = false) => {
     setSnap(s);
@@ -255,7 +375,7 @@ export default function App() {
     setSource(src);
     setFromScan(scanned);
     const e = envChoices(buildIndex(s));
-    setEnv(e.includes("prod") ? "prod" : null);
+    setEnv(firstEnv(e));
     nav.replace(HOME);
   };
 
@@ -291,6 +411,7 @@ export default function App() {
     app: appSummary?.name ?? null,
   };
   const panel = panelFor(opened);
+  usePanelFocus(panel ? `${panel}:${placeKey}:${selected ?? ""}:${selectedLine ?? ""}` : null, panel === "attention");
   // A line opened while a component is open goes back to that component; otherwise to the place.
   const selectedNode = selected ? ix.byId.get(selected) : undefined;
   const backTo = backToOf(opened);
@@ -320,26 +441,63 @@ export default function App() {
         onBack={nav.back}
         onForward={nav.forward}
         onFind={find}
+        drawn={(id) => model.drawnAs.has(id)}
         envs={envs}
         env={env}
         onEnv={(e) => {
+          // Coming back to an environment comes back to where it was left; otherwise the same
+          // component of the other one opens, and what it lacks closes with a word, instead of dimming everything.
+          leftIn.current.set(env ?? "", nav.here);
+          const to = switchedTo(ix, ins.flows, nav.here, e, leftIn.current.get(e ?? ""));
           setEnv(e);
-          // A flow or an app the other environment doesn't have closes, instead of dimming everything.
-          const n = selected ? ix.byId.get(selected) : undefined;
-          if (!placeIn(ix, ins.flows, place, e)) nav.replace({ place: { kind: "overview" }, selected: null, attention: nav.here.attention });
-          else if (n?.env && e && envName(n.env.value) !== e) nav.replace({ ...nav.here, selected: null });
+          envBack.current = null;
+          setNotice(to.closed ? { text: `${to.closed} isn't in ${e}.` } : null);
+          if (toHash(to.here) !== toHash(nav.here)) nav.replace(to.here);
         }}
         attention={actNow}
         attentionOn={panel === "attention"}
-        onAttention={() => go({ attention: panel !== "attention", selected: null })}
+        onAttention={() => openList({ attention: panel !== "attention", selected: null })}
         exports={<ExportItems snapshot={snap} demo={snap === DEMO} code={exportScope} onCode={() => setExporting(true)} />}
         designing={designing}
       />
 
-      <Rail place={place} flows={flows} flowHealth={flowHealth} apps={apps} appTones={appTones} onPlace={pickPlace} />
+      {/* While drawing, the account's flows and apps step aside, as the top bar's tools do. */}
+      <Rail place={place} flows={designing ? [] : flows} flowHealth={flowHealth} apps={designing ? [] : apps} appTones={appTones} onPlace={pickPlace} env={env} />
 
       <main className="stage">
         <h1 className="sr-only">{heading}</h1>
+        {/* What to act on now, said over the account as it opens: each part opens what it is about. */}
+        {!notice && !designing && place.kind === "overview" && !selected && !attention && toActOn.first.length > 0 && (
+          <p className="notice notice--now small" role="status">
+            <strong>Act now:</strong>{" "}
+            {toActOn.first.map((x, i) => (
+              <span key={x.key}>
+                {i > 0 && " · "}
+                <button className="linkish" onClick={() => ("flow" in x.open ? pickPlace({ kind: "flow", id: x.open.flow }, x.open.node) : pick(x.open.node))}>
+                  {actNowText(x)}
+                </button>
+              </span>
+            ))}
+            {toActOn.more > 0 && (
+              <>
+                {" · "}
+                <button className="linkish" onClick={() => openList({ attention: true, selected: null })}>
+                  {toActOn.more} more
+                </button>
+              </>
+            )}
+          </p>
+        )}
+        {notice && (
+          <p className="notice small" role="status">
+            {notice.text}{" "}
+            {notice.action && (
+              <button className="linkish" onClick={notice.action.run}>
+                {notice.action.label}
+              </button>
+            )}
+          </p>
+        )}
         {designing ? (
           <DesignStage
             account={ix}
@@ -348,6 +506,7 @@ export default function App() {
             selected={selected}
             onSelect={select}
             coveredRight={window.matchMedia(NARROW).matches ? 0 : DESIGN_PANEL_WIDTH}
+            coveredBottom={window.matchMedia(NARROW).matches ? sheetHeight() : 0}
             onClose={() => pickPlace({ kind: "overview" })}
           />
         ) : empty ? (
@@ -366,14 +525,15 @@ export default function App() {
             failing={failing}
             selectedLine={selectedLine}
             signals={signals}
-            onPickLine={setSelectedLine}
+            onPickLine={openLine}
             framing={camera.framing}
             coveredRight={panel && !window.matchMedia(NARROW).matches ? PANEL_WIDTH : 0}
+            coveredBottom={panel && window.matchMedia(NARROW).matches ? sheetHeight() : 0}
             onPick={pick}
             onOpenGroup={openGroup}
             onReframe={camera.reframe}
           >
-            <Legend iamOnly={iamOnly} onIamOnly={setIamOnly} />
+            <Legend lines={model.lines} />
           </CanvasView>
         )}
 
@@ -388,14 +548,25 @@ export default function App() {
               ix={ix}
               id={selected}
               findings={fs}
-              blastCount={blast ? blast.size : null}
-              onBlast={() => setBlastOn(!blastOn)}
+              drawn={drawnFor(model, ix, selected).length > 0}
+              env={env}
+              onShowAll={drawnInAnother(ix.byId.get(selected)!, env) ? () => setEnv(null) : undefined}
+              dependents={breaks.length}
+              insights={needsHere.items.filter((x) => x.nodes.includes(selected))}
+              breaks={blastOn ? breaks : null}
+              onBlast={() => {
+                setBlastOn(!blastOn);
+                // What breaks is framed with it, so its ring isn't off screen.
+                const ids = [...breakingTiles(model, ix, selected)];
+                if (!blastOn && ids.length) camera.show([...drawnFor(model, ix, selected), ...ids]);
+              }}
               onSelect={pick}
               onWhy={(e) => {
                 const id = lineFor(model, ix, e);
-                if (id) setSelectedLine(id);
+                if (id) openLine(id);
               }}
-              onClose={() => go({ selected: null, attention: false })}
+              // × closes the panel on top, as Escape does: a list it was opened from comes back.
+              onClose={backTo ? undefined : () => go({ selected: null })}
               capacity={caps.get(selected)}
               lifecycle={ins.lifecycle.find((l) => l.node === selected)}
               flows={ins.flows.filter((f) => f.nodes.includes(selected))}
@@ -406,20 +577,19 @@ export default function App() {
         {panel === "connection" && connection && (
           <div className="sidepanel">
             {(selectedNode || backTo) && (
-              <button className="sidepanel__back" onClick={() => setSelectedLine(null)} aria-label={`Back to ${selectedNode ? displayName(selectedNode) : backTo}`}>
+              <button className="sidepanel__back" onClick={() => openLine(null)} aria-label={`Back to ${selectedNode ? displayName(selectedNode) : backTo}`}>
                 ← {selectedNode ? displayName(selectedNode) : backTo}
               </button>
             )}
             <ConnectionPanel
               ix={ix}
-              from={connection.line.from}
-              to={connection.line.to}
+              connection={connection}
+              env={env}
               groupName={(id) => groupOf(model, id)?.label}
-              edges={connection.edges}
-              flows={connection.flows}
+              shownFlow={place.kind === "flow" ? place.id : undefined}
               onNode={pick}
               onFlow={(id) => pickPlace({ kind: "flow", id })}
-              onClose={() => setSelectedLine(null)}
+              onClose={selectedNode || backTo ? undefined : () => openLine(null)}
             />
           </div>
         )}
@@ -431,33 +601,51 @@ export default function App() {
               flows={flows.filter((f) => f.nodes.some((id) => ix.byId.get(id)?.app?.value === appSummary.name))}
               flowHealth={flowHealth}
               attention={needs}
-              onCode={exportScope ? () => setExporting(true) : undefined}
+              // The desktop app reads an app's configuration to write its code; the demo has nothing to export.
+              onCode={exportScope && backend.can.exportCode ? () => setExporting(true) : undefined}
               onFlow={(id) => pickPlace({ kind: "flow", id })}
-              onItem={(o) => ("flow" in o ? pickPlace({ kind: "flow", id: o.flow }) : pick(o.node))}
+              onItem={(o) => ("flow" in o ? pickPlace({ kind: "flow", id: o.flow }, o.node) : pick(o.node))}
               onHover={setHotItem}
-              onAttention={() => go({ attention: true })}
-              onClose={() => pickPlace({ kind: "overview" })}
+              onAttention={() => openList({ attention: true })}
+              onClose={() => closeTop.current()}
             />
           </div>
         )}
         {panel === "steps" && flow && (
           <div className="sidepanel">
             {fromList?.place === placeKey && (
-              <button className="sidepanel__back" onClick={() => navGo(fromList.origin)} aria-label="Back to What needs attention">
+              <button className="sidepanel__back" onClick={() => (toList(), navGo(fromList.origin))} aria-label="Back to What needs attention">
                 ← What needs attention
               </button>
             )}
-            <StepsPanel ix={ix} flow={flow} steps={steps} capacity={caps} hot={hotStep} onHot={setHotStep} onNode={pick} onClose={() => pickPlace({ kind: "overview" })} />
+            <StepsPanel
+              ix={ix}
+              flow={flow}
+              steps={steps}
+              capacity={caps}
+              hot={hotStep}
+              onHot={setHotStep}
+              onNode={pick}
+              flows={ins.flows}
+              also={flowItems(flow, needsHere).filter(notToldByFlow)}
+              onClose={fromList?.place === placeKey ? undefined : () => closeTop.current()}
+            />
           </div>
         )}
         {panel === "cleanup" && (
           <div className="sidepanel">
             {fromList?.place === placeKey && (
-              <button className="sidepanel__back" onClick={() => navGo(fromList.origin)} aria-label="Back to What needs attention">
+              <button className="sidepanel__back" onClick={() => (toList(), navGo(fromList.origin))} aria-label="Back to What needs attention">
                 ← What needs attention
               </button>
             )}
-            <Cleanup ix={ix} items={unused} onDiagram={(id) => model.drawnAs.has(id)} onShow={pick} onClose={() => pickPlace({ kind: "overview" })} />
+            <Cleanup
+              ix={ix}
+              items={unused}
+              onDiagram={(id) => model.drawnAs.has(id)}
+              onShow={pick}
+              onClose={fromList?.place === placeKey ? undefined : () => closeTop.current()}
+            />
           </div>
         )}
         {panel === "attention" && (
@@ -466,9 +654,10 @@ export default function App() {
               ix={ix}
               attention={needs}
               scope={scope}
+              cleanupIn={appShown ? (env ?? "the whole account") : undefined}
               changes={snap.changes}
               onNode={pick}
-              onFlow={(id) => openFromList({ kind: "flow", id })}
+              onFlow={(id, node) => openFromList({ kind: "flow", id }, node)}
               onCleanup={() => openFromList({ kind: "cleanup" })}
               onClose={() => go({ attention: false })}
               onHover={setHotItem}

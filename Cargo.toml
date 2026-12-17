@@ -11,6 +11,7 @@ members = [
   "crates/sprawlr-fs",
   "crates/sprawlr-cli",
   "crates/sprawlr-mcp",
+  "crates/sprawlr-wasm",
   "app/src-tauri",
 ]
 

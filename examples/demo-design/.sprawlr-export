@@ -2,6 +2,8 @@
 README.md
 cloudformation/orders.json
 design.json
+terraform/.gitignore
+terraform/code.tf
 terraform/orders.tf
 terraform/outputs.tf
 terraform/providers.tf

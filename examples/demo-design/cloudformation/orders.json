@@ -15,9 +15,7 @@
   "Resources": {
     "Audit": {
       "Properties": {
-        "Code": {
-          "ZipFile": "exports.handler = async (event) => {\n  console.log(JSON.stringify(event));\n  return { statusCode: 200, body: \"ok\" };\n};\n"
-        },
+        "Code": "../functions/audit",
         "Handler": "index.handler",
         "Role": {
           "Fn::GetAtt": [
@@ -84,9 +82,7 @@
     },
     "CreateOrder": {
       "Properties": {
-        "Code": {
-          "ZipFile": "exports.handler = async (event) => {\n  console.log(JSON.stringify(event));\n  return { statusCode: 200, body: \"ok\" };\n};\n"
-        },
+        "Code": "../functions/create-order",
         "Environment": {
           "Variables": {
             "EVENT_SOURCE": "create-order",
@@ -438,9 +434,7 @@
     },
     "PriceOrder": {
       "Properties": {
-        "Code": {
-          "ZipFile": "exports.handler = async (event) => {\n  console.log(JSON.stringify(event));\n  return { statusCode: 200, body: \"ok\" };\n};\n"
-        },
+        "Code": "../functions/price-order",
         "Environment": {
           "Variables": {
             "ORDERS_TABLE": {
@@ -512,9 +506,7 @@
     },
     "SendEmail": {
       "Properties": {
-        "Code": {
-          "ZipFile": "exports.handler = async (event) => {\n  console.log(JSON.stringify(event));\n  return { statusCode: 200, body: \"ok\" };\n};\n"
-        },
+        "Code": "../functions/send-email",
         "Environment": {
           "Variables": {
             "RECEIPTS_BUCKET": {

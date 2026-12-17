@@ -61,3 +61,18 @@ pub struct CodeFile {
     pub path: String,
     pub content: String,
 }
+
+/// Where a design's functions keep their code: written once, to start from, then the person's own.
+pub const STARTERS: &str = "functions/";
+
+/// A file written once for the person to make their own (a function's handler): writing the
+/// code again never replaces or removes it.
+pub fn is_starter_path(path: &str) -> bool {
+    path.starts_with(STARTERS)
+}
+
+impl CodeFile {
+    pub fn is_starter(&self) -> bool {
+        is_starter_path(&self.path)
+    }
+}

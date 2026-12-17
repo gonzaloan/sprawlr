@@ -19,7 +19,7 @@ pub mod select;
 pub mod terraform;
 
 pub use design::Design;
-pub use model::{CodeFile, ConfigRead, LeftOut, NotRead, ResourceConfig, Scope, Wanted};
+pub use model::{is_starter_path, CodeFile, ConfigRead, LeftOut, NotRead, ResourceConfig, Scope, Wanted, STARTERS};
 pub use plan::{plan, Export, Origin};
 pub use readme::InputLine;
 pub use select::{select, Selection};

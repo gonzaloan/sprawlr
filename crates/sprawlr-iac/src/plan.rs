@@ -32,6 +32,9 @@ pub enum Val {
     Region,
     /// The partition of that region (`aws`, `aws-cn`…): `AWS::Partition` in CloudFormation, the provider region's in Terraform.
     Partition,
+    /// A function's code, from its folder in the export (`functions/<name>`): the path
+    /// `aws cloudformation package` uploads, in CloudFormation; the zip Terraform uploads, in Terraform.
+    Package(String),
 }
 
 /// Another resource of the export, where its identifier or one of its attributes was written.

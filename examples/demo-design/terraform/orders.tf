@@ -59,7 +59,8 @@ resource "awscc_iam_role" "create_order_role" {
 
 resource "awscc_lambda_function" "create_order" {
   code = {
-    zip_file = "exports.handler = async (event) => {\n  console.log(JSON.stringify(event));\n  return { statusCode: 200, body: \"ok\" };\n};\n"
+    s3_bucket = aws_s3_object.create_order.bucket
+    s3_key    = aws_s3_object.create_order.key
   }
   environment = {
     variables = {
@@ -110,7 +111,8 @@ resource "awscc_iam_role" "price_order_role" {
 
 resource "awscc_lambda_function" "price_order" {
   code = {
-    zip_file = "exports.handler = async (event) => {\n  console.log(JSON.stringify(event));\n  return { statusCode: 200, body: \"ok\" };\n};\n"
+    s3_bucket = aws_s3_object.price_order.bucket
+    s3_key    = aws_s3_object.price_order.key
   }
   environment = {
     variables = {
@@ -191,7 +193,8 @@ resource "awscc_iam_role" "send_email_role" {
 
 resource "awscc_lambda_function" "send_email" {
   code = {
-    zip_file = "exports.handler = async (event) => {\n  console.log(JSON.stringify(event));\n  return { statusCode: 200, body: \"ok\" };\n};\n"
+    s3_bucket = aws_s3_object.send_email.bucket
+    s3_key    = aws_s3_object.send_email.key
   }
   environment = {
     variables = {
@@ -226,7 +229,8 @@ resource "awscc_iam_role" "audit_role" {
 
 resource "awscc_lambda_function" "audit" {
   code = {
-    zip_file = "exports.handler = async (event) => {\n  console.log(JSON.stringify(event));\n  return { statusCode: 200, body: \"ok\" };\n};\n"
+    s3_bucket = aws_s3_object.audit.bucket
+    s3_key    = aws_s3_object.audit.key
   }
   handler = "index.handler"
   role    = awscc_iam_role.audit_role.arn

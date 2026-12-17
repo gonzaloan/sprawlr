@@ -7,7 +7,7 @@
 //! `check` and `supported` are mirrored by `app/src/domain/design.ts`, so the panel refuses what
 //! the generator would; `tests/design-checks.json` holds the cases both must answer alike.
 
-use crate::model::CodeFile;
+use crate::model::{CodeFile, STARTERS};
 use crate::naming;
 use crate::plan::{slug, Attr, Export, Origin, Output, Planned, Reference, Val};
 use crate::schema::Shape;
@@ -274,8 +274,6 @@ const MAX_RECEIVES: u64 = 5;
 /// How long a dead-letter queue keeps a message: the longest AWS allows, 14 days.
 const DLQ_RETENTION_SECONDS: u64 = 14 * 24 * 60 * 60;
 const TABLE_KEY: &str = "id";
-const STUB: &str =
-    "exports.handler = async (event) => {\n  console.log(JSON.stringify(event));\n  return { statusCode: 200, body: \"ok\" };\n};\n";
 /// The variable a function sets as the `Source` of the events it publishes to a bus.
 const EVENT_SOURCE: &str = "EVENT_SOURCE";
 
@@ -515,7 +513,7 @@ fn build(design: &Design, date: &str) -> Built {
                         ("Runtime", s(RUNTIME)),
                         ("Handler", s("index.handler")),
                         ("Timeout", num(TIMEOUT_SECONDS)),
-                        ("Code", obj(Shape::Attrs, vec![("ZipFile", s(STUB))])),
+                        ("Code", Val::Package(c.name.clone())),
                         ("Role", arn),
                     ],
                 )
@@ -835,7 +833,13 @@ fn readme(design: &Design, built: &Built) -> CodeFile {
     for (i, r) in e.resources.iter().enumerate() {
         let _ = writeln!(s, "| {} | {} | {} |", r.name, r.type_name, built.why.get(&i).map_or("Drawn", String::as_str));
     }
-    s.push_str("\nEach function runs a stub handler that logs the event: replace `Code` with yours.\n\n");
+    let functions: Vec<&str> = design.components.iter().filter(|c| c.kind == Kind::LambdaFunction).map(|c| c.name.as_str()).collect();
+    if let Some(first) = functions.first() {
+        let _ = write!(
+            s,
+            "\n## Your code\n\nEach function's code is in its own folder: `functions/{first}/index.mjs`, and so on. Each starts as a handler that logs the event and names what the function finds in its environment: write yours there. Put a `package.json` beside it and run `npm install` in that folder for dependencies; the whole folder is deployed. Saving the code again into the same folder (the desktop app, `sprawlr design`) never replaces what you wrote there; a new .zip from the web demo has them as they started, so unzip it elsewhere and copy over what changed.\n\n"
+        );
+    }
     if !built.grants.is_empty() {
         s.push_str("## What each function may do\n\nEach may also write its own logs (`AWSLambdaBasicExecutionRole`), and nothing else: add to its role when its code needs more.\n\n| Function | Actions | On |\n|---|---|---|\n");
         for (function, actions, on) in &built.grants {
@@ -854,11 +858,27 @@ fn readme(design: &Design, built: &Built) -> CodeFile {
     for d in &built.decisions {
         let _ = writeln!(s, "- {d}");
     }
+    let region = &design.region;
+    let uploads = if functions.is_empty() {
+        ""
+    } else {
+        " It also uses the `aws` provider, only to upload each function's code: Cloud Control can't write S3 objects."
+    };
     let _ = write!(
         s,
-        "\n## Deploy with Terraform\n\nThe Terraform uses the `awscc` provider, not `aws`: it creates each resource through AWS Cloud Control with the same properties as the CloudFormation, so both say the same.\n\n```bash\ncd terraform\nterraform init\nterraform apply\n```\n\n## Deploy with CloudFormation\n\n```bash\naws cloudformation deploy --stack-name {group} --template-file cloudformation/{group}.json --capabilities CAPABILITY_IAM --region {}\n```\n",
-        design.region
+        "\n## Deploy with Terraform\n\nThe Terraform uses the `awscc` provider, not `aws`: it creates each resource through AWS Cloud Control with the same properties as the CloudFormation, so both say the same.{uploads}\n\n```bash\ncd terraform\nterraform init\nterraform apply\n```\n\n## Deploy with CloudFormation\n\n"
     );
+    if functions.is_empty() {
+        let _ = write!(
+            s,
+            "```bash\naws cloudformation deploy --stack-name {group} --template-file cloudformation/{group}.json --capabilities CAPABILITY_IAM --region {region}\n```\n"
+        );
+    } else {
+        let _ = write!(
+            s,
+            "`aws cloudformation package` zips each function's folder and uploads it to a bucket of yours in {region}; deploy the template it writes.\n\n```bash\naws cloudformation package --template-file cloudformation/{group}.json --s3-bucket YOUR-BUCKET --use-json --output-template-file cloudformation/{group}.packaged.json --region {region}\naws cloudformation deploy --stack-name {group} --template-file cloudformation/{group}.packaged.json --capabilities CAPABILITY_IAM --region {region}\n```\n"
+        );
+    }
     if !e.outputs.is_empty() {
         s.push_str("\nOnce deployed, `terraform output` or the stack's Outputs give the URL of each API.\n");
     }
@@ -876,7 +896,32 @@ pub fn code(design: &Design, date: &str) -> (Vec<CodeFile>, Export) {
     ];
     files.extend(terraform::files(&built.export));
     files.extend(cloudformation::files(&built.export));
+    files.extend(design.components.iter().filter(|c| c.kind == Kind::LambdaFunction).map(|c| handler(design, c, &built)));
     (files, built.export)
+}
+
+/// A function's code to start from: it logs each event, names what the function finds in its
+/// environment, and answers the caller when an API routes to it.
+fn handler(design: &Design, c: &Component, built: &Built) -> CodeFile {
+    let mut s = format!(
+        "// {}: the code AWS runs for each event ({RUNTIME_SAID}, an ES module). Write yours here.\n// For dependencies, add a package.json to this folder and run `npm install`: the whole folder is deployed.\n",
+        c.name
+    );
+    let vars: Vec<&(String, String, String)> = built.variables.iter().filter(|(f, _, _)| *f == c.name).collect();
+    if !vars.is_empty() {
+        s.push_str("//\n// What it talks to, in process.env:\n");
+        for (_, key, says) in vars {
+            let _ = writeln!(s, "//   {key}: {says}");
+        }
+    }
+    let answers =
+        design.connections.iter().any(|l| l.to == c.id && design.components.iter().any(|x| x.id == l.from && x.kind == Kind::HttpApi));
+    s.push_str("\nexport const handler = async (event) => {\n  console.log(JSON.stringify(event));\n");
+    if answers {
+        s.push_str("  return { statusCode: 200, body: JSON.stringify({ ok: true }) };\n");
+    }
+    s.push_str("};\n");
+    CodeFile { path: format!("{STARTERS}{}/index.mjs", c.name), content: s }
 }
 
 /// The code a drawing implies, checked first: what to change when it can't be written. What the
@@ -934,6 +979,72 @@ mod tests {
         assert!(cfn.contains("AWS::Partition"), "the partition follows the region it is deployed to");
         let tf = file(&files(&orders(), "x"), "terraform/orders.tf").to_string();
         assert!(tf.contains("\"arn:aws:execute-api:us-east-1:${split("), "{tf}");
+    }
+
+    #[test]
+    fn each_function_has_its_own_code_folder_to_write_in() {
+        let f = files(&orders(), "x");
+        let api = file(&f, "functions/create-order/index.mjs");
+        assert!(api.contains("export const handler = async (event)"), "{api}");
+        assert!(api.contains("ORDERS_TABLE: orders"), "it names what it finds in its environment: {api}");
+        assert!(api.contains("statusCode"), "an API's function answers the caller: {api}");
+        let worker = file(&f, "functions/send-email/index.mjs");
+        assert!(!worker.contains("statusCode"), "a queue's function answers no one: {worker}");
+        assert!(f.iter().find(|c| c.path == "functions/send-email/index.mjs").unwrap().is_starter());
+        assert!(!f.iter().find(|c| c.path == "README.md").unwrap().is_starter());
+    }
+
+    #[test]
+    fn cloudformation_packages_each_function_from_its_folder() {
+        let cfn: serde_json::Value = serde_json::from_str(file(&files(&orders(), "x"), "cloudformation/orders.json")).unwrap();
+        assert_eq!(cfn["Resources"]["CreateOrder"]["Properties"]["Code"], "../functions/create-order");
+    }
+
+    #[test]
+    fn terraform_zips_each_function_and_uploads_it_where_the_function_reads_it() {
+        let f = files(&orders(), "x");
+        let tf = file(&f, "terraform/orders.tf");
+        assert!(tf.contains("s3_bucket = aws_s3_object.create_order.bucket"), "{tf}");
+        assert!(tf.contains("s3_key    = aws_s3_object.create_order.key"), "{tf}");
+        let code = file(&f, "terraform/code.tf");
+        assert!(code.contains("data \"archive_file\" \"create_order\""), "{code}");
+        assert!(code.contains("source_dir       = \"${path.module}/../functions/create-order\""), "{code}");
+        assert!(
+            code.contains("key    = \"create-order/${data.archive_file.create_order.output_md5}.zip\""),
+            "a change to the code deploys again: {code}"
+        );
+        assert!(code.contains("resource \"awscc_s3_bucket\" \"function_code\""), "{code}");
+        let providers = file(&f, "terraform/providers.tf");
+        assert!(providers.contains("hashicorp/aws\"") && providers.contains("hashicorp/archive"), "{providers}");
+        assert!(providers.contains("provider \"aws\" {\n  region = \"us-east-1\"\n}"), "{providers}");
+    }
+
+    #[test]
+    fn a_design_without_functions_needs_no_code_to_upload() {
+        let d = Design {
+            name: "store".into(),
+            region: "us-east-1".into(),
+            components: vec![c("orders", Kind::DynamoTable), c("jobs", Kind::SqsQueue)],
+            connections: vec![],
+        };
+        let f = files(&d, "x");
+        assert!(!f.iter().any(|x| x.path == "terraform/code.tf" || x.path == "terraform/.gitignore" || x.is_starter()));
+        let providers = file(&f, "terraform/providers.tf");
+        assert!(!providers.contains("hashicorp/aws\"") && !providers.contains("archive"), "{providers}");
+    }
+
+    #[test]
+    fn the_zips_are_the_same_on_every_machine_and_kept_out_of_git() {
+        let f = files(&orders(), "x");
+        assert!(file(&f, "terraform/code.tf").contains("output_file_mode = \"0644\""));
+        assert_eq!(file(&f, "terraform/.gitignore"), ".build/\n");
+    }
+
+    #[test]
+    fn the_readme_says_how_to_package_the_code_before_deploying_it() {
+        let readme = file(&files(&orders(), "x"), "README.md").to_string();
+        assert!(readme.contains("aws cloudformation package"), "{readme}");
+        assert!(readme.contains("functions/create-order/index.mjs"), "{readme}");
     }
 
     fn orders() -> Design {

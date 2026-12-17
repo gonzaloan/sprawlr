@@ -100,6 +100,8 @@ fn value(e: &Export, template: &str, v: &Val) -> Value {
         Val::Account(_) => json!({ "Ref": "AWS::AccountId" }),
         Val::Region => json!({ "Ref": "AWS::Region" }),
         Val::Partition => json!({ "Ref": "AWS::Partition" }),
+        // Relative to the template, in cloudformation/: `aws cloudformation package` replaces it with where it uploaded the zip.
+        Val::Package(dir) => json!(format!("../{}{dir}", crate::model::STARTERS)),
         Val::Join(parts) => json!({ "Fn::Join": ["", parts.iter().map(|x| value(e, template, x)).collect::<Vec<_>>()] }),
         // A reference across templates would need exports between stacks: the value stays.
         Val::Ref(r) if e.template_of(r.target) != template => json!(r.literal),

@@ -43,7 +43,7 @@ The person can also start from an app that already runs: its serverless parts be
   - an IAM role per function, with `AWSLambdaBasicExecutionRole` and one inline statement per connection;
   - environment variables that refer to what a function talks to;
   - event source mappings (queue → function), subscriptions (topic → function, topic → queue, with the queue's policy), an EventBridge rule (bus → function), and Lambda permissions for API Gateway, SNS and EventBridge;
-  - a stub handler inline, so the stack deploys and the person replaces the code;
+  - its code in its own folder, `functions/<name>/index.mjs`: a handler that logs the event and names what the function finds in its environment, so the stack deploys and the person writes theirs there. CloudFormation points `Code` at the folder for `aws cloudformation package`; Terraform zips it (`archive`) and uploads it (`aws`, since Cloud Control writes no S3 object) to a bucket of its own, keyed by the zip's hash so a change deploys again. Saving the code again into the same folder never replaces or removes these files;
   - a README that says what was generated, what each connection became, and how to deploy (`terraform init && terraform apply`, or `aws cloudformation deploy … --capabilities CAPABILITY_IAM`).
 - **Where it runs:**
   - in the desktop app, which shows the files and writes them to a folder;
@@ -131,5 +131,5 @@ States:
 
 ## Open questions
 
-- Which runtime the stub handler should use when the person has a preference. It is Node.js until someone asks.
+- Which runtime the starter handler should use when the person has a preference. It is Node.js until someone asks.
 - Whether a design should be shareable as a link (the design in the URL).

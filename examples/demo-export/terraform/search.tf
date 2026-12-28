@@ -1,4 +1,4 @@
-# search: written by sprawlr on 2026-12-15 from the configuration of account 111122223333.
+# search: written by sprawlr on 2026-12-24 from the configuration of account 111122223333.
 
 resource "awscc_apigateway_rest_api" "search_public_api" {
   description = "Public product search"
@@ -90,7 +90,7 @@ resource "awscc_opensearchservice_domain" "search_products" {
   }
   encryption_at_rest_options = {
     enabled    = true
-    kms_key_id = "1f2e3d4c-data"
+    kms_key_id = "1f2e3d4c-5b6a-4789-90ab-cdef01234567"
   }
   engine_version = "OpenSearch_2.17"
   node_to_node_encryption_options = {

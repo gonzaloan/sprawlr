@@ -1,6 +1,6 @@
-//! Reading nodes: metrics, error counts, kinds that buffer or store, how sure an edge is.
+//! Reading nodes: metrics, error counts, how sure an edge is.
 
-use crate::{EvidenceKind, Layer, Node, NodeKind};
+use crate::{EvidenceKind, Node};
 use serde_json::Value;
 
 pub(super) fn metric<'a>(n: &'a Node, key: &str) -> Option<&'a Value> {
@@ -39,6 +39,21 @@ pub(super) fn errors(n: &Node) -> f64 {
     }
 }
 
+/// Errors that fill at most this many of the last hours, with none before that day, began then.
+const RECENT_HOURS: usize = 6;
+
+/// When a day's errors all came in the last hours: how many hours, and how many errors in the last one.
+pub(super) fn began(n: &Node) -> Option<(usize, f64)> {
+    let by_hour = ERROR_METRICS
+        .iter()
+        .map(|k| series(n, k))
+        .filter(|s| s.len() >= 24)
+        .reduce(|a, b| a.iter().zip(&b).map(|(x, y)| Some(x.unwrap_or(0.0) + y.unwrap_or(0.0))).collect())?;
+    let first = by_hour.iter().position(|v| v.unwrap_or(0.0) > 0.0)?;
+    let hours = by_hour.len() - first;
+    (hours <= RECENT_HOURS).then(|| (hours, by_hour.last().copied().flatten().unwrap_or(0.0)))
+}
+
 /// Whether a component counts its errors: a metric for them, or its logs.
 pub(super) fn measures_errors(n: &Node) -> bool {
     ERROR_METRICS.iter().any(|k| total(n, k).is_some()) || crate::logs::of(n).is_some()
@@ -50,14 +65,6 @@ pub(super) fn latency_ms(n: &Node) -> Option<f64> {
 
 pub(super) fn attr_f64(n: &Node, k: &str) -> Option<f64> {
     n.attrs.get(k).and_then(|v| v.as_f64().or_else(|| v.as_str()?.parse().ok()))
-}
-
-pub(super) fn is_buffer(k: &NodeKind) -> bool {
-    matches!(k, NodeKind::SqsQueue | NodeKind::SnsTopic | NodeKind::EventBus | NodeKind::KinesisStream)
-}
-
-pub(super) fn is_store(k: &NodeKind) -> bool {
-    matches!(k.clone().layer(), Layer::Data)
 }
 
 pub(super) fn real(e: &crate::Edge) -> bool {

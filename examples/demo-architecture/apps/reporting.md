@@ -65,7 +65,7 @@ Thick arrows were seen in traffic, plain arrows are configured, dotted arrows ar
 | reports-worker | CPU | 38 % (latest) |  |
 | reports-worker | Network in | 5.0 GB (last 24 h) |  |
 | reports-jobs | Messages sent | 1.1k (last 24 h) |  |
-| reports-jobs | Messages waiting | 1.5 (latest) |  |
+| reports-jobs | Messages waiting | 2 (latest) |  |
 | reports-jobs | Oldest message age | 140 s (latest) |  |
 
 ## How components communicate
@@ -105,8 +105,7 @@ Secret values are never read; only names, usage and rotation settings.
 
 ## What breaks if something fails
 
-- **reports-jobs-dlq** (prod): reports-jobs, reports-uploads, reports-worker
-- **reports-jobs** (prod): reports-uploads, reports-worker
+- **reports-jobs** (prod): reports-worker
 - **reports-output** (prod): reports-worker
 - **reports-uploads** (prod): reports-worker
 
@@ -114,5 +113,5 @@ Secret values are never read; only names, usage and rotation settings.
 
 | Severity | Resource | Finding |
 |---|---|---|
-| High | report-generator | **Can access another environment**. IAM allows it to read checkout-orders-db (dev → prod), but nothing in its configuration does. |
+| High | report-generator | **Can access another environment**. IAM allows it to read checkout-orders-db (dev → prod), but nothing in its configuration does. Remove that permission from its role. |
 | Medium | reports-worker | **Permission covers a whole service**. Its role can read and write every DynamoDB table (policy reports-worker-inline, resource `*`). Limit it to the resources it uses. |

@@ -277,7 +277,7 @@ pub struct ResourceAnswer {
 fn settings(n: &Node) -> serde_json::Value {
     let mut v = n.attrs.clone();
     if let Some(o) = v.as_object_mut() {
-        for k in ["metrics", "alarms", "policies", "log_errors", "broad_permissions", "placeholder", "activity"] {
+        for k in ["metrics", "alarms", "told_by_alarms", "policies", "log_errors", "broad_permissions", "placeholder", "activity"] {
             o.remove(k);
         }
     }

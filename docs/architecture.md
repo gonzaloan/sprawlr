@@ -73,7 +73,9 @@ Defined in `crates/sprawlr-app/src/ports.rs`.
 
 - `scan_account`: discover, then add IAM reach (`domain::iam`). Read health and error logs if asked. Infer apps and environments, analyse, and save.
 - `refresh_health`: same, from a snapshot, without rediscovering the structure. `RefreshOptions` says whether error logs are read again.
-- Both tell what changed against the previous full scan in the store (for a refresh, the scan before the one it refreshes) and keep full scans in the history.
+- `read_component_errors`: the error lines of one component of the stored scan, asked for from its panel. Nothing else is read, and the scan keeps its date.
+- `reread`: a stored scan as this version reads it. Apps, flows and findings are worked out again from what was read then, without calling AWS. The desktop app opens the last scan this way.
+- A scan and a refresh tell what changed against the previous full scan in the store (for a refresh, the scan before the one it refreshes), read with the same rules, and keep full scans in the history.
 - `export_code` (`export.rs`): picks the resources of the account or an app, reads their configuration through `ConfigSource`, and has `sprawlr-iac` plan and write Terraform (awscc provider), CloudFormation and a README. Values that could be secrets become inputs. Drivers add the documentation and write the folder.
 - `design_code` (`export.rs`): checks a drawn design (`sprawlr_iac::design::check`) and has `sprawlr-iac` plan and write the code it implies. No port: nothing exists yet to read. Drivers write the folder (`sprawlr design`, the Tauri commands `design_code` and `save_design_code`).
 - `refresh_in_background`: health only (never discovery or logs) for the stored scan, then at most one notification for what got worse, once a day per item.
@@ -91,7 +93,7 @@ Documentation is rendered by `sprawlr_docs::render(&Snapshot)` and written by `s
 | `analysis` | Findings (security, reliability, drift between environments) |
 | `insights::{flows, capacity, rules, lifecycle, signals}` | Flows from entry points, headroom and what-if, recommendations, cleanup |
 | `iam` | Policy evaluation: what a role allows, as `Permitted` edges and, by service, on the role (`attrs.access`); broad grants as findings; who a trust policy lets take a role on |
-| `logs` | Error lines reduced to masked templates |
+| `logs` | Error lines reduced to masked templates, and what to check first for the ones with a usual cause |
 | `status` | The account in one line for the tray: level, headline, items, flows with errors, cleanup; what got worse between two reads |
 | `changes` | What changed between two scans of the same account, stored with the snapshot |
 | `fixtures` (feature) | The fictional demo account used by tests and the demo adapter |
@@ -106,10 +108,10 @@ Documentation is rendered by `sprawlr_docs::render(&Snapshot)` and written by `s
 app/src/
   domain/      pure view logic over a snapshot (no React, no I/O), unit tested with vitest
   platform/    the Backend port and its adapters: tauri.ts (desktop), web.ts (browser demo)
-  features/    one folder per feature: canvas (the diagram, its layout and the flow steps), shell (top bar, rail, menus),
-               details, apps, briefing, cleanup, export, design (draw a service, see its code), navigation (Find),
+  features/    one folder per feature: canvas (the diagram, its layout and the flow steps; layout.ts picks elk.ts, or arrange.ts for one drawn by app: no VPC, or a big one), shell (top bar, rail, menus),
+               details, group (the components one tile stands for), apps, briefing, cleanup, export, design (draw a service, see its code), navigation (Find),
                scan, tray, changes
-  ui/          small shared components (Spark, Dot)
+  ui/          small shared components: icons and the mark of each kind (icons.ts, Icon, KindMark), Wordmark, CloseButton, Spark
   demo/        the bundled fictional account and freshen(), which keeps its read looking recent
   app/         the shell that composes features
 ```

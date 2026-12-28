@@ -1,7 +1,7 @@
 //! Flows: from each entry point, the path requests and events take, split into stages at
 //! every asynchronous hop.
 
-use super::signals::{errors, is_buffer, is_store, latency_ms, measures_errors, real, runs};
+use super::signals::{began, errors, latency_ms, measures_errors, real, runs};
 use super::{Flow, FlowError, Hop, Mode, NodeErrors, Trigger, LEAST_ERRORS};
 use crate::analysis::display_name;
 use crate::{ArchGraph, EdgeKind, EvidenceKind, Layer, Node, NodeId, NodeKind};
@@ -22,10 +22,6 @@ fn top_errors(g: &ArchGraph, nodes: &[NodeId], keep: usize) -> Vec<FlowError> {
 
 type Adj<'a> = HashMap<&'a NodeId, Vec<(&'a Node, &'a crate::Edge)>>;
 
-fn from_stream(e: &crate::Edge) -> bool {
-    e.evidence.iter().any(|v| v.source == "lambda:event_source_mapping")
-}
-
 /// Next hops from `n` in the direction requests and events travel, with whether the hop is
 /// only known from IAM. `iam_only` holds compute resources for which IAM is all the evidence
 /// there is (an EC2 worker whose code we cannot see): their permitted edges are followed.
@@ -35,7 +31,7 @@ fn next_hops<'a>(out: &Adj<'a>, inc: &Adj<'a>, iam_only: &BTreeSet<&NodeId>, n: 
         return v;
     }
     let usable = |e: &crate::Edge, who: &NodeId| real(e) || (iam_only.contains(who) && e.has(EvidenceKind::Permitted));
-    if is_store(&n.kind) {
+    if n.kind.is_store() {
         // Stores end flows, except for the events they emit.
         for (t, e) in out.get(&n.id).into_iter().flatten() {
             if real(e) && matches!(e.kind, EdgeKind::Invokes | EdgeKind::Publishes) {
@@ -43,7 +39,7 @@ fn next_hops<'a>(out: &Adj<'a>, inc: &Adj<'a>, iam_only: &BTreeSet<&NodeId>, n: 
             }
         }
         for (c, e) in inc.get(&n.id).into_iter().flatten() {
-            if e.kind == EdgeKind::Reads && from_stream(e) {
+            if e.kind == EdgeKind::Reads && e.from_stream() {
                 v.push((*c, EdgeKind::Reads, Mode::Async, false));
             }
         }
@@ -59,16 +55,16 @@ fn next_hops<'a>(out: &Adj<'a>, inc: &Adj<'a>, iam_only: &BTreeSet<&NodeId>, n: 
         }
         match e.kind {
             // A consumer reading a queue is fed by it, not calling it; same for a stream consumer.
-            EdgeKind::Reads if is_buffer(&t.kind) => {}
-            EdgeKind::Reads if from_stream(e) => {}
+            EdgeKind::Reads if t.kind.is_buffer() => {}
+            EdgeKind::Reads if e.from_stream() => {}
             EdgeKind::RoutesTo | EdgeKind::Invokes | EdgeKind::Reads | EdgeKind::Writes => v.push((*t, e.kind, Mode::Sync, inferred)),
             EdgeKind::Publishes => {
-                v.push((*t, e.kind, if is_buffer(&t.kind) || is_buffer(&n.kind) { Mode::Async } else { Mode::Sync }, inferred))
+                v.push((*t, e.kind, if t.kind.is_buffer() || n.kind.is_buffer() { Mode::Async } else { Mode::Sync }, inferred))
             }
             _ => {}
         }
     }
-    if is_buffer(&n.kind) {
+    if n.kind.is_buffer() {
         // Consumers of a queue, topic or bus.
         for (c, e) in inc.get(&n.id).into_iter().flatten() {
             if usable(e, &c.id) && matches!(e.kind, EdgeKind::Reads | EdgeKind::Subscribes) {
@@ -77,6 +73,20 @@ fn next_hops<'a>(out: &Adj<'a>, inc: &Adj<'a>, iam_only: &BTreeSet<&NodeId>, n: 
         }
     }
     v
+}
+
+/// Everything requests reach from a component by routing alone, however many hops away.
+fn routed_from<'a>(from: &Node, out: &Adj<'a>) -> BTreeSet<&'a NodeId> {
+    let mut reached = BTreeSet::new();
+    let mut next = vec![&from.id];
+    while let Some(id) = next.pop() {
+        for (t, e) in out.get(id).into_iter().flatten() {
+            if e.kind == EdgeKind::RoutesTo && real(e) && reached.insert(&t.id) {
+                next.push(&t.id);
+            }
+        }
+    }
+    reached
 }
 
 pub fn flows(g: &ArchGraph) -> Vec<Flow> {
@@ -102,11 +112,17 @@ pub fn flows(g: &ArchGraph) -> Vec<Flow> {
         .map(|n| &n.id)
         .collect();
 
-    // Entry points.
+    // Entry points. What another front door routes to is part of its flow, even with a public address of its own.
     let mut entries: Vec<(&Node, Trigger)> = Vec::new();
-    for (f, t, e) in g.edges() {
-        if f.kind == NodeKind::Internet && e.kind == EdgeKind::RoutesTo && real(e) {
-            entries.push((t, Trigger::Internet));
+    let front_doors: Vec<&Node> =
+        g.edges().filter(|(f, _, e)| f.kind == NodeKind::Internet && e.kind == EdgeKind::RoutesTo && real(e)).map(|(_, t, _)| t).collect();
+    let behind: Vec<(&Node, BTreeSet<&NodeId>)> = front_doors.iter().map(|d| (*d, routed_from(d, &out))).collect();
+    for (door, reached) in &behind {
+        // Two that route to each other are one flow, from the first of them.
+        let behind_another =
+            behind.iter().any(|(d, routed)| d.id != door.id && routed.contains(&door.id) && !(reached.contains(&d.id) && door.id < d.id));
+        if !behind_another {
+            entries.push((door, Trigger::Internet));
         }
     }
     for n in g.nodes() {
@@ -121,7 +137,7 @@ pub fn flows(g: &ArchGraph) -> Vec<Flow> {
             .any(|(src, e)| real(e) && e.kind.is_runtime_dependency() && src.kind != NodeKind::ExternalEndpoint);
         let consumer =
             out.get(&n.id).into_iter().flatten().any(|(t, e)| {
-                matches!(e.kind, EdgeKind::Subscribes) || (e.kind == EdgeKind::Reads && (is_buffer(&t.kind) || from_stream(e)))
+                matches!(e.kind, EdgeKind::Subscribes) || (e.kind == EdgeKind::Reads && (t.kind.is_buffer() || e.from_stream()))
             });
         let does_work =
             out.get(&n.id).into_iter().flatten().any(|(_, e)| (real(e) || iam_only.contains(&n.id)) && e.kind.is_runtime_dependency());
@@ -130,9 +146,9 @@ pub fn flows(g: &ArchGraph) -> Vec<Flow> {
         }
     }
     // Stores that emit events and are not written by anything we can see: uploads, imports.
-    for n in g.nodes().filter(|n| is_store(&n.kind)) {
+    for n in g.nodes().filter(|n| n.kind.is_store()) {
         let emits = out.get(&n.id).into_iter().flatten().any(|(_, e)| real(e) && matches!(e.kind, EdgeKind::Invokes | EdgeKind::Publishes))
-            || inc.get(&n.id).into_iter().flatten().any(|(_, e)| e.kind == EdgeKind::Reads && from_stream(e));
+            || inc.get(&n.id).into_iter().flatten().any(|(_, e)| e.kind == EdgeKind::Reads && e.from_stream());
         let written = inc.get(&n.id).into_iter().flatten().any(|(_, e)| real(e) && e.kind == EdgeKind::Writes);
         if emits && !written {
             entries.push((n, Trigger::Event));
@@ -175,10 +191,7 @@ pub fn flows(g: &ArchGraph) -> Vec<Flow> {
         let (sync_depth, sync_latency, slowest) = sync_chain(g, entry, &hops);
         let app = entry.app.as_ref().map(|a| a.value.clone());
         let env = entry.env.as_ref().map(|e| crate::analysis::env_name(&e.value));
-        let mut name = flow_name(entry, trigger, app.as_deref());
-        if let Some(e) = env.as_deref().filter(|e| *e != "prod") {
-            name.push_str(&format!(" ({e})"));
-        }
+        let name = flow_name(entry, trigger, app.as_deref(), env.as_deref());
         // Executions: the first resource of the synchronous part that counts them
         // (CloudFront has no metric here; the load balancer behind it does).
         // Measured at the start; an upload is counted by the queue or function it feeds.
@@ -195,6 +208,7 @@ pub fn flows(g: &ArchGraph) -> Vec<Flow> {
             runs_24h,
             // Counted once every flow is known: a component several flows share charges each its share.
             errors_24h: 0.0,
+            errors_within_h: None,
             errors_at: Vec::new(),
             unmeasured: order.iter().filter(|id| g.node(id).is_some_and(|n| runs_code(n) && !measures_errors(n))).cloned().collect(),
             top_errors: top_errors(g, &order, 5),
@@ -205,9 +219,23 @@ pub fn flows(g: &ArchGraph) -> Vec<Flow> {
             hops,
         });
     }
+    tell_apart(g, &mut flows);
     apportion_errors(g, &mut flows);
     flows.sort_by(|a, b| b.runs_24h.unwrap_or(0.0).total_cmp(&a.runs_24h.unwrap_or(0.0)).then(a.name.cmp(&b.name)));
     flows
+}
+
+/// An app two CDNs serve has two flows, and its name says neither: each is named by where it starts.
+fn tell_apart(g: &ArchGraph, flows: &mut [Flow]) {
+    let mut named: HashMap<String, usize> = HashMap::new();
+    for f in flows.iter() {
+        *named.entry(f.name.clone()).or_default() += 1;
+    }
+    for f in flows.iter_mut().filter(|f| named[&f.name] > 1) {
+        if let Some(entry) = g.node(&f.entry) {
+            f.name = flow_name(entry, f.trigger, None, f.env.as_deref());
+        }
+    }
 }
 
 /// A function, a container service or an instance: what does a flow's work, and so can fail it.
@@ -246,6 +274,11 @@ fn apportion_errors(g: &ArchGraph, flows: &mut [Flow]) {
         let sync = f.errors_at.iter().filter(|e| f.on_entry_path(&e.node)).map(|e| e.count).fold(0.0, f64::max);
         let background: f64 = f.errors_at.iter().filter(|e| !f.on_entry_path(&e.node)).map(|e| e.count).sum();
         f.errors_24h = sync + background;
+        // Said of all that the count adds up, or not at all: log lines say how many, not since when.
+        let worst = f.errors_at.iter().filter(|e| f.on_entry_path(&e.node)).max_by(|a, b| a.count.total_cmp(&b.count));
+        let counted = worst.into_iter().chain(f.errors_at.iter().filter(|e| !f.on_entry_path(&e.node)));
+        let hours = |e: &NodeErrors| g.node(&e.node).and_then(began).map(|(hours, _)| hours);
+        f.errors_within_h = counted.map(hours).collect::<Option<Vec<_>>>().and_then(|h| h.into_iter().max());
         for e in &mut f.top_errors {
             e.count *= shares.get(&e.node).copied().unwrap_or(1.0);
         }
@@ -280,9 +313,10 @@ fn sync_chain(g: &ArchGraph, entry: &Node, hops: &[Hop]) -> (usize, Option<f64>,
     (max_depth, latency, slowest.map(|(n, _)| n.id.clone()))
 }
 
-fn flow_name(entry: &Node, trigger: Trigger, app: Option<&str>) -> String {
+/// What starts it and where it goes: the app when there is one, else the component it starts at.
+fn flow_name(entry: &Node, trigger: Trigger, app: Option<&str>, env: Option<&str>) -> String {
     let who = app.map(String::from).unwrap_or_else(|| display_name(entry));
-    match (trigger, &entry.kind) {
+    let name = match (trigger, &entry.kind) {
         (Trigger::Internet, NodeKind::ApiGateway) => format!("API calls to {who}"),
         (Trigger::Internet, _) => format!("Web requests to {who}"),
         // Long-running services with no visible caller: something outside the scan calls them.
@@ -290,5 +324,9 @@ fn flow_name(entry: &Node, trigger: Trigger, app: Option<&str>) -> String {
         (Trigger::Event, NodeKind::S3Bucket) => format!("Files uploaded to {}", display_name(entry)),
         (Trigger::Event, _) => format!("Changes to {}", display_name(entry)),
         (Trigger::SelfStarted, _) => format!("{} runs", display_name(entry)),
+    };
+    match env.filter(|e| *e != "prod") {
+        Some(e) => format!("{name} ({e})"),
+        None => name,
     }
 }

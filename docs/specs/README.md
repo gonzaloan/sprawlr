@@ -12,5 +12,6 @@ A spec comes before building anything that adds a screen, a port, a background p
 | [0006 Turn the account or an app into code you can check](0006-export-as-code.md) | Built |
 | [0007 Read the account like an AWS architecture diagram](0007-one-canvas.md) | Built |
 | [0008 Draw a service and get the code to deploy it](0008-design-to-code.md) | Built |
+| [0009 Get from a component to its logs, and to its page in AWS](0009-logs-and-console.md) | Built |
 
 Start from [template.md](template.md). Keep it short: a reader should finish it in five minutes.

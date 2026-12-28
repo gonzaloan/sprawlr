@@ -125,11 +125,11 @@ pub fn configuration(g: &ArchGraph, n: &Node, type_name: &str) -> Option<Value> 
     let id = last(&n.id);
     let a = &n.attrs;
     let parent = n.parent.as_ref().map(last).unwrap_or_default();
-    let kms = arn("kms", "key/1f2e3d4c-data");
+    let kms = arn("kms", "key/1f2e3d4c-5b6a-4789-90ab-cdef01234567");
     let alb_dns = "checkout-alb-1234567890.us-east-1.elb.amazonaws.com";
     let props = match type_name {
         "AWS::EC2::VPC" => json!({ "VpcId": id, "CidrBlock": a["cidr"], "EnableDnsHostnames": true, "EnableDnsSupport": true,
-            "InstanceTenancy": "default", "DefaultSecurityGroup": "sg-0default", "Tags": tags(n) }),
+            "InstanceTenancy": "default", "DefaultSecurityGroup": "sg-01f60718293a4b5c6", "Tags": tags(n) }),
         "AWS::EC2::Subnet" => {
             let cidr = match n.name.as_str() {
                 "prod-public-a" => "10.0.0.0/24",
@@ -143,16 +143,22 @@ pub fn configuration(g: &ArchGraph, n: &Node, type_name: &str) -> Option<Value> 
         }
         "AWS::EC2::SecurityGroup" => {
             let ingress = match id.as_str() {
-                "sg-alb" => json!({ "IpProtocol": "tcp", "FromPort": 443, "ToPort": 443, "CidrIp": "0.0.0.0/0" }),
-                "sg-api" => json!({ "IpProtocol": "tcp", "FromPort": 8080, "ToPort": 8080, "SourceSecurityGroupId": "sg-alb" }),
-                "sg-db" => json!({ "IpProtocol": "tcp", "FromPort": 5432, "ToPort": 5432, "SourceSecurityGroupId": "sg-api" }),
+                "sg-0a1b2c3d4e5f60718" => json!({ "IpProtocol": "tcp", "FromPort": 443, "ToPort": 443, "CidrIp": "0.0.0.0/0" }),
+                "sg-0b2c3d4e5f6071829" => {
+                    json!({ "IpProtocol": "tcp", "FromPort": 8080, "ToPort": 8080, "SourceSecurityGroupId": "sg-0a1b2c3d4e5f60718" })
+                }
+                "sg-0c3d4e5f60718293a" => {
+                    json!({ "IpProtocol": "tcp", "FromPort": 5432, "ToPort": 5432, "SourceSecurityGroupId": "sg-0b2c3d4e5f6071829" })
+                }
                 _ => json!({ "IpProtocol": "tcp", "FromPort": 5432, "ToPort": 5432, "CidrIp": "10.0.0.0/16" }),
             };
             json!({ "Id": id, "GroupId": id, "GroupName": n.name, "GroupDescription": format!("{} security group", n.name), "VpcId": parent,
                 "SecurityGroupIngress": [ingress], "SecurityGroupEgress": [{ "IpProtocol": "-1", "CidrIp": "0.0.0.0/0" }] })
         }
-        "AWS::EC2::NatGateway" => json!({ "NatGatewayId": id, "SubnetId": "subnet-dev-a", "AllocationId": "eipalloc-0nat",
-            "ConnectivityType": "public", "Tags": named(n) }),
+        "AWS::EC2::NatGateway" => {
+            json!({ "NatGatewayId": id, "SubnetId": "subnet-01a2b3c4d5e6f7081", "AllocationId": "eipalloc-0b3c5d7e9f1a2b4c6",
+            "ConnectivityType": "public", "Tags": named(n) })
+        }
         "AWS::EC2::EIP" => json!({ "PublicIp": n.name, "AllocationId": id, "Domain": "vpc" }),
         "AWS::EC2::Instance" => json!({ "InstanceId": id, "ImageId": "ami-0c1a2b3c4d5e6f708", "InstanceType": a["instance_type"],
             "SubnetId": subnets(g, n)[0], "SecurityGroupIds": security_groups(n), "IamInstanceProfile": "reports-worker-profile",
@@ -164,7 +170,7 @@ pub fn configuration(g: &ArchGraph, n: &Node, type_name: &str) -> Option<Value> 
         "AWS::ECS::Service" => {
             let cluster = a["cluster"].as_str().unwrap_or_default();
             let network = if cluster == "dev-cluster" {
-                json!({ "AssignPublicIp": "DISABLED", "Subnets": ["subnet-dev-a"], "SecurityGroups": [] })
+                json!({ "AssignPublicIp": "DISABLED", "Subnets": ["subnet-01a2b3c4d5e6f7081"], "SecurityGroups": [] })
             } else {
                 json!({ "AssignPublicIp": "DISABLED", "Subnets": subnets(g, n), "SecurityGroups": security_groups(n) })
             };
@@ -178,7 +184,7 @@ pub fn configuration(g: &ArchGraph, n: &Node, type_name: &str) -> Option<Value> 
             json!({ "DBClusterArn": n.id.0, "DBClusterIdentifier": n.name, "DBClusterResourceId": "cluster-ABCDEFGHIJ",
                 "Engine": a["engine"], "EngineVersion": "16.4", "DatabaseName": "orders", "MasterUsername": "orders_admin",
                 "ManageMasterUserPassword": true, "StorageEncrypted": a["encrypted"], "KmsKeyId": kms, "Port": 5432,
-                "VpcSecurityGroupIds": if prod { json!(["sg-db"]) } else { json!([]) },
+                "VpcSecurityGroupIds": if prod { json!(["sg-0c3d4e5f60718293a"]) } else { json!([]) },
                 "DBSubnetGroupName": if prod { "orders-db-subnets" } else { "orders-db-dev-subnets" },
                 "BackupRetentionPeriod": if prod { 7 } else { 1 }, "DeletionProtection": prod,
                 "Endpoint": { "Address": format!("{}.cluster-c9x.us-east-1.rds.amazonaws.com", n.name), "Port": "5432" }, "Tags": tags(n) })
@@ -210,7 +216,7 @@ pub fn configuration(g: &ArchGraph, n: &Node, type_name: &str) -> Option<Value> 
                 "Role": format!("arn:aws:iam::{ACCT}:role/{role}"), "PackageType": "Zip", "Architectures": ["arm64"],
                 "TracingConfig": { "Mode": "Active" }, "Environment": { "Variables": lambda_env(&n.name) }, "Tags": tags(n) });
             if in_vpc {
-                p["VpcConfig"] = json!({ "SubnetIds": ["subnet-priv-a", "subnet-priv-b"], "SecurityGroupIds": ["sg-api"] });
+                p["VpcConfig"] = json!({ "SubnetIds": ["subnet-02b3c4d5e6f708192", "subnet-03c4d5e6f708192a3"], "SecurityGroupIds": ["sg-0b2c3d4e5f6071829"] });
             }
             p
         }
@@ -259,8 +265,8 @@ pub fn configuration(g: &ArchGraph, n: &Node, type_name: &str) -> Option<Value> 
             "ClusterConfig": { "InstanceType": "r6g.large.search", "InstanceCount": a["instances"], "ZoneAwarenessEnabled": true,
                 "ZoneAwarenessConfig": { "AvailabilityZoneCount": 2 } },
             "EBSOptions": { "EBSEnabled": true, "VolumeSize": 100, "VolumeType": "gp3" },
-            "VPCOptions": { "SubnetIds": ["subnet-priv-a", "subnet-priv-b"], "SecurityGroupIds": ["sg-api"] },
-            "EncryptionAtRestOptions": { "Enabled": true, "KmsKeyId": "1f2e3d4c-data" }, "NodeToNodeEncryptionOptions": { "Enabled": true } }),
+            "VPCOptions": { "SubnetIds": ["subnet-02b3c4d5e6f708192", "subnet-03c4d5e6f708192a3"], "SecurityGroupIds": ["sg-0b2c3d4e5f6071829"] },
+            "EncryptionAtRestOptions": { "Enabled": true, "KmsKeyId": "1f2e3d4c-5b6a-4789-90ab-cdef01234567" }, "NodeToNodeEncryptionOptions": { "Enabled": true } }),
         _ => return None,
     };
     Some(props)

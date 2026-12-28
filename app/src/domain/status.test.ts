@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import demo from "../demo/demo-snapshot.json";
-import { isStale, logsReadNote, monthlyCost, readAgo, statusOf, timeAgo, type Snapshot } from ".";
+import { dayReadSaid, isStale, logsReadNote, monthlyCost, readAgo, refreshCostSaid, scanTimeSaid, statusOf, timeAgo, type Snapshot } from ".";
 
 const snap = demo as unknown as Snapshot;
 const at = (iso: string, plusMin: number) => new Date(new Date(iso).getTime() + plusMin * 60_000);
@@ -9,11 +9,11 @@ describe("status", () => {
   it("is computed in Rust and stored with the demo snapshot", () => {
     const s = statusOf(snap)!;
     expect(s.level).toBe("act_now");
-    expect(s.headline).toBe("2 to act on now, 4 to plan for");
+    expect(s.headline).toBe("5 to act on now, 6 to plan for");
     expect(s.items.slice(0, 3).map((i) => i.title)).toEqual([
       "Errors start at checkout-api",
       "In the background, errors start at InvoiceProcessor",
-      "checkout-orders-db saturates first",
+      "ci-deploy-2023: Role with full access to everything",
     ]);
     expect(monthlyCost(s.cleanup.monthly_cost)).toBe("$37");
     expect(monthlyCost(3.65), "a small cost keeps its cents, so the list and the detail say the same").toBe("$3.65");
@@ -29,6 +29,23 @@ describe("status", () => {
     expect(readAgo(t, at(t, 12))).toBe("12 min ago");
     expect(readAgo(t, at(t, 5 * 60))).toBe("5 h ago");
     expect(timeAgo(t, at(t, 3 * 1440))).toBe("3 days ago");
+  });
+
+  it("calls a scan's day the last 24 hours only while it is", () => {
+    const t = "2026-11-24T12:00:00Z";
+    expect(dayReadSaid(t, at(t, 5 * 60))).toBe("Last 24 hours");
+    expect(dayReadSaid(t, at(t, 29 * 1440))).toMatch(/^24 hours before the scan of .*24/);
+  });
+
+  it("says when the scan was, by the hour while it is of today", () => {
+    const t = "2026-11-24T12:00:00Z";
+    expect(scanTimeSaid(t, at(t, 1))).toMatch(/^at \d\d:\d\d/);
+    expect(scanTimeSaid(t, at(t, 3 * 1440))).toMatch(/^of .*24.*, \d\d:\d\d/);
+  });
+
+  it("says what a refresh costs, with the logs it reads again", () => {
+    expect(refreshCostSaid(false)).toBe("Refreshing costs a few cents of CloudWatch.");
+    expect(refreshCostSaid(true)).toMatch(/Logs Insights per GB/);
   });
 
   it("stops calling a day-old status current", () => {

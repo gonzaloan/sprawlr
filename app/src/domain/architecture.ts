@@ -146,15 +146,18 @@ export function zonesOf(ix: Index, n: ArchNode): string[] {
 const globalAt = (type: string): string | null =>
   type === "route53_zone" ? "Global, as Route 53 is" : EDGE_KINDS.has(type) ? "Global, at AWS edge locations" : ACCOUNT_WIDE.has(type) ? "Global, as IAM is" : null;
 
-/** Where a component runs, as its panel says it: the VPC, the region and the zones, or why there are none. */
-export function whereItRuns(ix: Index, n: ArchNode): string {
-  if (n.kind.type === "internet") return "Anyone on the internet";
-  if (layerOf(n) === "external") return "Outside your AWS account";
+/** Whether it is known to run out of any VPC: a function names its subnets when it has them, and the rest can't but be in one. */
+const outOfAnyVpc = ({ kind, attrs }: ArchNode) =>
+  kind.type === "lambda_function" && !!attrs && !attrs.placeholder && ![attrs.subnets, attrs.security_groups].some((x) => Array.isArray(x) && x.length > 0);
+
+/** Where a component runs, as its panel says it: the VPC, the region and the zones, or why there are none. Nothing of what isn't in the account. */
+export function whereItRuns(ix: Index, n: ArchNode): string | null {
+  if (n.kind.type === "internet" || layerOf(n) === "external") return null;
   const global = globalAt(n.kind.type);
   if (global) return global;
   const vpc = vpcOf(ix, n);
   const zones = zonesOf(ix, n);
-  return [vpc ? vpc.name : "No VPC", n.region, zones.length > 1 ? `${zones.length} AZs` : zones[0]].filter(Boolean).join(", ");
+  return [vpc?.name ?? (outOfAnyVpc(n) ? "No VPC" : null), n.region, zones.length > 1 ? `${zones.length} AZs` : zones[0]].filter(Boolean).join(", ");
 }
 
 function noteFor(n: ArchNode, zones: number, vpcZones: number): ZoneNote | undefined {

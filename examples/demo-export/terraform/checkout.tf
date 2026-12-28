@@ -1,4 +1,4 @@
-# checkout: written by sprawlr on 2026-12-15 from the configuration of account 111122223333.
+# checkout: written by sprawlr on 2026-12-24 from the configuration of account 111122223333.
 
 resource "awscc_ecs_service" "checkout_api" {
   cluster       = "arn:aws:ecs:us-east-1:111122223333:cluster/dev-cluster"
@@ -193,7 +193,7 @@ resource "awscc_rds_db_cluster" "checkout_orders_db" {
       value = "prod"
     },
   ]
-  vpc_security_group_ids = ["sg-db"]
+  vpc_security_group_ids = [awscc_ec2_security_group.orders_db_sg.group_id]
 }
 
 resource "awscc_rds_db_cluster" "checkout_orders_db_dev" {

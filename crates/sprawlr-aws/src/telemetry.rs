@@ -3,10 +3,10 @@
 
 use crate::link::infer_kind;
 use crate::{evidence, external_node, Progress, ScanContext};
-use aws_sdk_cloudwatch::types::{Dimension, Metric, MetricDataQuery, MetricStat, StateValue};
+use aws_sdk_cloudwatch::types::{AlarmType, Dimension, Metric, MetricDataQuery, MetricStat, StateValue};
 use serde_json::{json, Value};
 use sprawlr_domain::{ArchGraph, EvidenceKind, Health, Node, NodeId, NodeKind};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 const HOURS: i64 = 24;
 
@@ -70,37 +70,95 @@ pub fn node_for_dimensions(ix: &HashMap<String, NodeId>, dims: &[(String, String
     None
 }
 
+/// Whom an alarm tells when its state changes, by ARN.
+struct Told {
+    alarm: String,
+    /// Its actions can be turned off: then it tells nobody.
+    on: bool,
+    targets: Vec<String>,
+}
+
+/// The components alarms tell, with the alarms that do.
+fn told_by(ix: &HashMap<String, NodeId>, alarms: impl IntoIterator<Item = Told>) -> BTreeMap<NodeId, BTreeSet<String>> {
+    let mut told: BTreeMap<NodeId, BTreeSet<String>> = BTreeMap::new();
+    for a in alarms.into_iter().filter(|a| a.on) {
+        for id in a.targets.iter().filter_map(|t| ix.get(t)) {
+            told.entry(id.clone()).or_default().insert(a.alarm.clone());
+        }
+    }
+    told
+}
+
+/// What a metric alarm and a composite one say the same way, though the SDK gives them different types.
+macro_rules! told {
+    ($a:expr) => {
+        Told {
+            alarm: $a.alarm_name().unwrap_or_default().to_string(),
+            on: $a.actions_enabled() != Some(false),
+            targets: [$a.alarm_actions(), $a.ok_actions(), $a.insufficient_data_actions()].concat(),
+        }
+    };
+}
+
 async fn alarms(g: &mut ArchGraph, ctx: &ScanContext) -> anyhow::Result<()> {
     let cw = aws_sdk_cloudwatch::Client::new(&ctx.sdk);
     let ix = index(g, &ctx.region);
     let mut per_node: HashMap<NodeId, Vec<Value>> = HashMap::new();
-    let mut pages = cw.describe_alarms().into_paginator().send();
+    let mut telling: Vec<Told> = Vec::new();
+    // Composite alarms are only read when asked for.
+    let mut pages = cw.describe_alarms().alarm_types(AlarmType::MetricAlarm).alarm_types(AlarmType::CompositeAlarm).into_paginator().send();
     while let Some(page) = pages.next().await {
-        for a in page?.metric_alarms() {
+        let page = page?;
+        telling.extend(page.composite_alarms().iter().map(|a| told!(a)));
+        for a in page.metric_alarms() {
+            telling.push(told!(a));
             let dims: Vec<(String, String)> =
                 a.dimensions().iter().filter_map(|d| Some((d.name()?.to_string(), d.value()?.to_string()))).collect();
             let Some(id) = node_for_dimensions(&ix, &dims) else { continue };
             per_node.entry(id).or_default().push(json!({
                 "name": a.alarm_name(),
+                "region": ctx.region,
                 "state": a.state_value().map(|s| s.as_str()),
                 "metric": a.metric_name(),
                 "reason": a.state_reason(),
             }));
         }
     }
-    for (id, list) in per_node {
-        let Some(n) = g.node_mut(&id) else { continue };
-        let state = |s: &str| list.iter().any(|a| a["state"] == s);
-        n.health = if state(StateValue::Alarm.as_str()) {
-            Health::Alarm
-        } else if state(StateValue::Ok.as_str()) {
-            Health::Ok
-        } else {
-            n.health
-        };
-        set_attr(n, "alarms", Value::Array(list));
+    let in_region: BTreeSet<NodeId> = ix.values().cloned().collect();
+    for id in &in_region {
+        if let Some(n) = g.node_mut(id) {
+            replace_alarms(n, &ctx.region, per_node.remove(id).unwrap_or_default());
+        }
+    }
+    for (id, names) in told_by(&ix, telling) {
+        if let Some(n) = g.node_mut(&id) {
+            set_attr(n, "told_by_alarms", json!(names));
+        }
     }
     Ok(())
+}
+
+/// The alarms one region has on a component, in place of those it had there when last read: one deleted
+/// since then isn't firing any more. A global component keeps those of the other regions.
+fn replace_alarms(n: &mut Node, region: &str, read: Vec<Value>) {
+    let had: Vec<Value> = n.attrs.get("alarms").and_then(Value::as_array).cloned().unwrap_or_default();
+    if let Some(attrs) = n.attrs.as_object_mut() {
+        attrs.remove("alarms");
+        attrs.remove("told_by_alarms");
+    }
+    let elsewhere = |a: &Value| a["region"].as_str().is_some_and(|r| r != region);
+    let all: Vec<Value> = had.iter().filter(|a| elsewhere(a)).cloned().chain(read).collect();
+    let any = |s: StateValue| all.iter().any(|a| a["state"] == s.as_str());
+    if any(StateValue::Alarm) {
+        n.health = Health::Alarm;
+    } else if any(StateValue::Ok) {
+        n.health = Health::Ok;
+    } else if !had.is_empty() {
+        n.health = Health::Unknown;
+    }
+    if !all.is_empty() {
+        set_attr(n, "alarms", Value::Array(all));
+    }
 }
 
 fn set_attr(n: &mut Node, key: &str, v: Value) {
@@ -385,15 +443,26 @@ async fn metrics(g: &mut ArchGraph, ctx: &ScanContext) -> anyhow::Result<()> {
         *totals.entry(id.clone()).or_default() += sum;
     }
 
-    for (id, list) in per_node {
+    let read: BTreeSet<NodeId> = wanted.into_iter().map(|(id, _)| id).collect();
+    for id in read {
         if let Some(n) = g.node_mut(&id) {
-            set_attr(n, "metrics", Value::Array(list));
+            replace_metrics(n, per_node.remove(&id).unwrap_or_default());
             if let Some(t) = totals.get(&id) {
                 set_attr(n, "activity", serde_json::json!({ "days": ACTIVITY_DAYS, "total": t }));
             }
         }
     }
     Ok(())
+}
+
+/// What was just read, in place of the last reading: a database stopped since then publishes nothing, and
+/// yesterday's load isn't its load.
+fn replace_metrics(n: &mut Node, read: Vec<Value>) {
+    if !read.is_empty() {
+        set_attr(n, "metrics", Value::Array(read));
+    } else if let Some(attrs) = n.attrs.as_object_mut() {
+        attrs.remove("metrics");
+    }
 }
 
 // ------------------------------------------------------------------ X-Ray
@@ -473,6 +542,59 @@ mod tests {
         assert_eq!(node_for_dimensions(&ix, &d(&[("LoadBalancer", "app/web/abc")])).unwrap().0, "alb");
         assert_eq!(node_for_dimensions(&ix, &d(&[("FunctionName", "orders"), ("Resource", "orders:live")])).unwrap().0, "fn");
         assert!(node_for_dimensions(&ix, &d(&[("InstanceId", "i-1")])).is_none());
+    }
+
+    #[test]
+    fn alarms_say_whom_they_tell_once_each_and_only_when_they_do() {
+        let topic = "arn:aws:sns:us-east-1:1:alerts".to_string();
+        let ix: HashMap<String, NodeId> = [(topic.clone(), NodeId("alerts".into()))].into();
+        let alarm = |name: &str, on: bool, tells: &[&String]| Told {
+            alarm: name.into(),
+            on,
+            targets: tells.iter().map(|t| t.to_string()).collect(),
+        };
+        let scaling = "arn:aws:autoscaling:us-east-1:1:scalingPolicy:x".to_string();
+        // One alarm that tells the same topic when it fires and when it recovers tells it once.
+        let told = told_by(
+            &ix,
+            [alarm("api-5xx", true, &[&topic, &topic, &scaling]), alarm("muted", false, &[&topic]), alarm("cpu", true, &[&topic])],
+        );
+        assert_eq!(told, [(NodeId("alerts".into()), ["api-5xx".to_string(), "cpu".to_string()].into())].into());
+    }
+
+    #[test]
+    fn an_alarm_that_is_gone_leaves_nothing_behind() {
+        let mut n = Node::new("q", NodeKind::SqsQueue, "orders");
+        // Read by a version that didn't note the region.
+        n.attrs = json!({"alarms": [{"name": "depth", "state": "ALARM"}], "told_by_alarms": ["cpu"], "fifo": true});
+        n.health = Health::Alarm;
+        replace_alarms(&mut n, "us-east-1", vec![]);
+        assert_eq!((n.attrs.clone(), n.health), (json!({"fifo": true}), Health::Unknown));
+        // A component with no alarm keeps the health it had from elsewhere.
+        n.health = Health::Ok;
+        replace_alarms(&mut n, "us-east-1", vec![]);
+        assert_eq!(n.health, Health::Ok);
+    }
+
+    #[test]
+    fn a_global_component_keeps_the_alarms_other_regions_have_on_it() {
+        let alarm = |region: &str, state: &str| json!({"name": "5xx", "region": region, "state": state});
+        let mut n = Node::new("d", NodeKind::CloudFront, "site");
+        replace_alarms(&mut n, "us-east-1", vec![alarm("us-east-1", "ALARM")]);
+        replace_alarms(&mut n, "eu-west-1", vec![]);
+        assert_eq!((n.attrs["alarms"].as_array().unwrap().len(), n.health), (1, Health::Alarm));
+        // Read again where it lives, it has recovered.
+        replace_alarms(&mut n, "us-east-1", vec![alarm("us-east-1", "OK")]);
+        assert_eq!((n.attrs["alarms"].as_array().unwrap().len(), n.health), (1, Health::Ok));
+    }
+
+    #[test]
+    fn a_component_that_stopped_publishing_keeps_no_metrics_from_before() {
+        let mut n = Node::new("db", NodeKind::RdsInstance, "orders-db");
+        replace_metrics(&mut n, vec![json!({"key": "cpu"})]);
+        assert_eq!(n.attrs["metrics"][0]["key"], "cpu");
+        replace_metrics(&mut n, vec![]);
+        assert!(n.attrs.get("metrics").is_none());
     }
 
     #[test]

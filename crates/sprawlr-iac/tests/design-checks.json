@@ -1362,5 +1362,358 @@
       ]
     },
     "error": null
+  },
+  {
+    "why": "a function that says how it runs",
+    "design": {
+      "name": "images",
+      "region": "us-east-1",
+      "components": [
+        {
+          "id": "c1",
+          "kind": "lambda_function",
+          "name": "resize",
+          "settings": {
+            "runtime": "python3.13",
+            "memory_mb": 512,
+            "timeout_s": 60
+          }
+        }
+      ],
+      "connections": []
+    },
+    "error": null
+  },
+  {
+    "why": "a runtime no code can be written for",
+    "design": {
+      "name": "images",
+      "region": "us-east-1",
+      "components": [
+        {
+          "id": "c1",
+          "kind": "lambda_function",
+          "name": "resize",
+          "settings": {
+            "runtime": "java21"
+          }
+        }
+      ],
+      "connections": []
+    },
+    "error": "resize runs java21, which no code can be written for here: use one of nodejs24.x, nodejs22.x, python3.14, python3.13, python3.12."
+  },
+  {
+    "why": "less memory than Lambda gives",
+    "design": {
+      "name": "images",
+      "region": "us-east-1",
+      "components": [
+        {
+          "id": "c1",
+          "kind": "lambda_function",
+          "name": "resize",
+          "settings": {
+            "memory_mb": 64
+          }
+        }
+      ],
+      "connections": []
+    },
+    "error": "resize's memory has to be 128 to 10240 MB."
+  },
+  {
+    "why": "a longer timeout than Lambda allows",
+    "design": {
+      "name": "images",
+      "region": "us-east-1",
+      "components": [
+        {
+          "id": "c1",
+          "kind": "lambda_function",
+          "name": "resize",
+          "settings": {
+            "timeout_s": 901
+          }
+        }
+      ],
+      "connections": []
+    },
+    "error": "resize's timeout has to be 1 to 900 seconds."
+  },
+  {
+    "why": "a table whose past can be brought back",
+    "design": {
+      "name": "images",
+      "region": "us-east-1",
+      "components": [
+        {
+          "id": "c1",
+          "kind": "dynamo_table",
+          "name": "orders",
+          "settings": {
+            "recovery": true
+          }
+        }
+      ],
+      "connections": []
+    },
+    "error": null
+  },
+  {
+    "why": "a table with a key and a sort key of its own",
+    "design": {
+      "name": "orders",
+      "region": "us-east-1",
+      "components": [
+        {
+          "id": "c1",
+          "kind": "http_api",
+          "name": "orders-api"
+        },
+        {
+          "id": "c2",
+          "kind": "lambda_function",
+          "name": "create-order"
+        },
+        {
+          "id": "c3",
+          "kind": "dynamo_table",
+          "name": "orders",
+          "settings": {
+            "key": {
+              "name": "customerId",
+              "type": "S"
+            },
+            "sort_key": {
+              "name": "placedAt",
+              "type": "N"
+            }
+          }
+        },
+        {
+          "id": "c4",
+          "kind": "event_bus",
+          "name": "orders-bus"
+        },
+        {
+          "id": "c5",
+          "kind": "lambda_function",
+          "name": "audit"
+        }
+      ],
+      "connections": [
+        {
+          "from": "c1",
+          "to": "c2",
+          "verb": "routes_to"
+        },
+        {
+          "from": "c2",
+          "to": "c3",
+          "verb": "writes"
+        },
+        {
+          "from": "c2",
+          "to": "c4",
+          "verb": "publishes"
+        },
+        {
+          "from": "c4",
+          "to": "c5",
+          "verb": "delivers_to"
+        }
+      ]
+    },
+    "error": null
+  },
+  {
+    "why": "a key with a space",
+    "design": {
+      "name": "orders",
+      "region": "us-east-1",
+      "components": [
+        {
+          "id": "c1",
+          "kind": "http_api",
+          "name": "orders-api"
+        },
+        {
+          "id": "c2",
+          "kind": "lambda_function",
+          "name": "create-order"
+        },
+        {
+          "id": "c3",
+          "kind": "dynamo_table",
+          "name": "orders",
+          "settings": {
+            "key": {
+              "name": "customer id",
+              "type": "S"
+            }
+          }
+        },
+        {
+          "id": "c4",
+          "kind": "event_bus",
+          "name": "orders-bus"
+        },
+        {
+          "id": "c5",
+          "kind": "lambda_function",
+          "name": "audit"
+        }
+      ],
+      "connections": [
+        {
+          "from": "c1",
+          "to": "c2",
+          "verb": "routes_to"
+        },
+        {
+          "from": "c2",
+          "to": "c3",
+          "verb": "writes"
+        },
+        {
+          "from": "c2",
+          "to": "c4",
+          "verb": "publishes"
+        },
+        {
+          "from": "c4",
+          "to": "c5",
+          "verb": "delivers_to"
+        }
+      ]
+    },
+    "error": "\"customer id\" can't be a key of orders: use 1 to 255 letters, digits or any of _ - . : # @."
+  },
+  {
+    "why": "a key type DynamoDB doesn't have",
+    "design": {
+      "name": "orders",
+      "region": "us-east-1",
+      "components": [
+        {
+          "id": "c1",
+          "kind": "http_api",
+          "name": "orders-api"
+        },
+        {
+          "id": "c2",
+          "kind": "lambda_function",
+          "name": "create-order"
+        },
+        {
+          "id": "c3",
+          "kind": "dynamo_table",
+          "name": "orders",
+          "settings": {
+            "key": {
+              "name": "paid",
+              "type": "BOOL"
+            }
+          }
+        },
+        {
+          "id": "c4",
+          "kind": "event_bus",
+          "name": "orders-bus"
+        },
+        {
+          "id": "c5",
+          "kind": "lambda_function",
+          "name": "audit"
+        }
+      ],
+      "connections": [
+        {
+          "from": "c1",
+          "to": "c2",
+          "verb": "routes_to"
+        },
+        {
+          "from": "c2",
+          "to": "c3",
+          "verb": "writes"
+        },
+        {
+          "from": "c2",
+          "to": "c4",
+          "verb": "publishes"
+        },
+        {
+          "from": "c4",
+          "to": "c5",
+          "verb": "delivers_to"
+        }
+      ]
+    },
+    "error": "orders's key paid has to be S (string), N (number) or B (binary)."
+  },
+  {
+    "why": "a sort key that is the key",
+    "design": {
+      "name": "orders",
+      "region": "us-east-1",
+      "components": [
+        {
+          "id": "c1",
+          "kind": "http_api",
+          "name": "orders-api"
+        },
+        {
+          "id": "c2",
+          "kind": "lambda_function",
+          "name": "create-order"
+        },
+        {
+          "id": "c3",
+          "kind": "dynamo_table",
+          "name": "orders",
+          "settings": {
+            "sort_key": {
+              "name": "id",
+              "type": "S"
+            }
+          }
+        },
+        {
+          "id": "c4",
+          "kind": "event_bus",
+          "name": "orders-bus"
+        },
+        {
+          "id": "c5",
+          "kind": "lambda_function",
+          "name": "audit"
+        }
+      ],
+      "connections": [
+        {
+          "from": "c1",
+          "to": "c2",
+          "verb": "routes_to"
+        },
+        {
+          "from": "c2",
+          "to": "c3",
+          "verb": "writes"
+        },
+        {
+          "from": "c2",
+          "to": "c4",
+          "verb": "publishes"
+        },
+        {
+          "from": "c4",
+          "to": "c5",
+          "verb": "delivers_to"
+        }
+      ]
+    },
+    "error": "orders's key and sort key can't both be id."
   }
 ]

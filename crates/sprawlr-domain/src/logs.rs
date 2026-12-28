@@ -199,6 +199,46 @@ pub fn group(rows: impl IntoIterator<Item = Row>) -> (f64, Vec<ErrorPattern>) {
     (total, list)
 }
 
+/// What each kind of failure a message can name says to check: the first with any of its words.
+const CHECKS: [(&[&str], &str); 9] = [
+    (
+        &["pool exhausted", "pool is exhausted", "too many connections", "connection slots", "connection pool"],
+        "Check the size of its connection pool, that every connection is released, and how many the database accepts.",
+    ),
+    (&["task timed out"], "It runs past its own timeout: see which call it waits for before raising it."),
+    (
+        &["access denied for user", "password authentication failed", "authentication failed for user"],
+        "The database refuses its user or password: check the credentials it uses, and whether they changed.",
+    ),
+    (
+        &["accessdenied", "not authorized to perform", "unauthorizedoperation"],
+        "Its role lacks a permission: add the one the message names, and no more.",
+    ),
+    (
+        &["throttl", "rate exceeded", "too many requests", "toomanyrequests", "throughputexceeded"],
+        "It is over a limit: retry with backoff, and raise the limit if this load is here to stay.",
+    ),
+    (&["out of memory", "outofmemory", "memoryerror"], "Give it more memory, or less to work on at a time."),
+    (
+        &["cannot find module", "importmoduleerror", "no module named"],
+        "A dependency is missing from what was deployed: package it and deploy again.",
+    ),
+    (
+        &["econnrefused", "connection refused", "enotfound", "getaddrinfo"],
+        "Check the address it calls, and that security groups let it through.",
+    ),
+    (
+        &["timeout", "timed out", "etimedout", "deadline exceeded"],
+        "Check whether what it calls answers in time, and retry a slow answer instead of failing.",
+    ),
+];
+
+/// What to check first for an error message, when it names a failure with a usual cause.
+pub fn what_to_check(message: &str) -> Option<&'static str> {
+    let m = message.to_lowercase();
+    CHECKS.iter().find(|(words, _)| words.iter().any(|w| m.contains(w))).map(|(_, check)| *check)
+}
+
 /// Error patterns the scanner stored on a resource.
 pub fn of(n: &Node) -> Option<LogErrors> {
     n.attrs.get("log_errors").and_then(|v| serde_json::from_value(v.clone()).ok())
@@ -248,6 +288,32 @@ mod tests {
             "Traceback (most recent call last):\n  File \"x.py\", line 3, in <module>\nValueError: amount must be positive, got -12",
         );
         assert_eq!(s, "ValueError: amount must be positive, got -N");
+    }
+
+    #[test]
+    fn a_known_message_says_what_to_check() {
+        for (message, check) in [
+            ("pg: connection pool exhausted (max N connections), waited N ms", "every connection is released"),
+            ("FATAL: remaining connection slots are reserved", "every connection is released"),
+            ("<id> Task timed out after N seconds", "its own timeout"),
+            ("Timeout calling https://api.stripe.com/v1/invoices after N ms", "answers in time"),
+            ("connect ETIMEDOUT <ip>", "answers in time"),
+            ("AccessDeniedException: User: x is not authorized to perform: dynamodb:PutItem", "Its role"),
+            ("An error occurred (AccessDenied) when calling the GetObject operation: Access Denied", "Its role"),
+            ("Access denied for user 'app'@'<ip>' (using password: YES)", "credentials"),
+            ("FATAL: password authentication failed for user \"<value>\"", "credentials"),
+            ("ProvisionedThroughputExceededException: Rate exceeded", "backoff"),
+            ("getaddrinfo ENOTFOUND db.internal", "security groups"),
+            ("FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory", "memory"),
+            ("Runtime.ImportModuleError: Error: Cannot find module 'pg'", "deployed"),
+        ] {
+            let said = what_to_check(message).unwrap_or_else(|| panic!("nothing for {message}"));
+            assert!(said.contains(check), "{message}: {said}");
+        }
+        // One it doesn't know is not guessed at.
+        for other in ["KeyError: 'customer_id'", "payment declined for order N", "<query> took N ms"] {
+            assert_eq!(what_to_check(other), None, "{other}");
+        }
     }
 
     #[test]

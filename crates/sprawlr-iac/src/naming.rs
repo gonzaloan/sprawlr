@@ -129,6 +129,11 @@ pub fn logical_id(name: &str, fallback: &str) -> String {
     }
 }
 
+/// An environment variable's name: uppercase words joined by `_` (`InvoicesTable` → `INVOICES_TABLE`).
+pub fn variable_name(name: &str) -> String {
+    words(name).iter().map(|w| w.to_ascii_uppercase()).collect::<Vec<_>>().join("_")
+}
+
 /// A Terraform name: lowercase words joined by `_`, starting with a letter (`checkout_order_events`).
 pub fn terraform_name(name: &str, fallback: &str) -> String {
     let id = words(name).iter().map(|w| w.to_ascii_lowercase()).collect::<Vec<_>>().join("_");

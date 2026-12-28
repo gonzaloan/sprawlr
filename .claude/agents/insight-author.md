@@ -16,7 +16,7 @@ You work in `crates/sprawlr-domain`. Rules here must be deterministic, pure and 
    - If the rule depends on telemetry, it must stay silent when the data is missing, never guess.
    - Prefer `Declared` or `Observed` edges, and treat `Permitted` as a possibility.
 3. **Write it for a person running the system.**
-   - Title: a statement of fact ("checkout-orders-db saturates first").
+   - Title: a statement of fact ("checkout-orders-db reaches its limit first").
    - Detail: the evidence, with numbers ("CPU peaked at 80%").
    - Action: a verb and what to do ("Raise the visibility timeout to 360 s or more").
    - Priority: High for act now, Medium for plan for it, Low for good to know.

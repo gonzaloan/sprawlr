@@ -1,11 +1,11 @@
-# shared: written by sprawlr on 2026-12-15 from the configuration of account 111122223333.
+# shared: written by sprawlr on 2026-12-24 from the configuration of account 111122223333.
 
 resource "awscc_ec2_eip" "eip_203_0_113_24" {
   domain = "vpc"
 }
 
 resource "awscc_ec2_nat_gateway" "nat_legacy_dev" {
-  allocation_id     = "eipalloc-0nat"
+  allocation_id     = "eipalloc-0b3c5d7e9f1a2b4c6"
   connectivity_type = "public"
   subnet_id         = awscc_ec2_subnet.dev_private_a.subnet_id
   tags = [

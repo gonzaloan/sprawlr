@@ -52,7 +52,7 @@ import {
 
 import {
   to = awscc_ec2_instance.reports_worker
-  id = "i-0reports7a1"
+  id = "i-0a7b1c2d3e4f50617"
 }
 
 import {
@@ -102,67 +102,67 @@ import {
 
 import {
   to = awscc_ec2_eip.eip_203_0_113_24
-  id = "203.0.113.24|eipalloc-0legacy"
+  id = "203.0.113.24|eipalloc-0a2b4c6d8e0f1a3b5"
 }
 
 import {
   to = awscc_ec2_nat_gateway.nat_legacy_dev
-  id = "nat-0legacy"
+  id = "nat-0f1e2d3c4b5a69788"
 }
 
 import {
   to = awscc_ec2_security_group.checkout_alb_sg
-  id = "sg-alb"
+  id = "sg-0a1b2c3d4e5f60718"
 }
 
 import {
   to = awscc_ec2_security_group.checkout_api_sg
-  id = "sg-api"
+  id = "sg-0b2c3d4e5f6071829"
 }
 
 import {
   to = awscc_ec2_security_group.migration_2024_sg
-  id = "sg-migration"
+  id = "sg-0d4e5f60718293a4b"
 }
 
 import {
   to = awscc_ec2_security_group.orders_db_sg
-  id = "sg-db"
+  id = "sg-0c3d4e5f60718293a"
 }
 
 import {
   to = awscc_ec2_subnet.dev_private_a
-  id = "subnet-dev-a"
+  id = "subnet-01a2b3c4d5e6f7081"
 }
 
 import {
   to = awscc_ec2_subnet.prod_private_a
-  id = "subnet-priv-a"
+  id = "subnet-02b3c4d5e6f708192"
 }
 
 import {
   to = awscc_ec2_subnet.prod_private_b
-  id = "subnet-priv-b"
+  id = "subnet-03c4d5e6f708192a3"
 }
 
 import {
   to = awscc_ec2_subnet.prod_public_a
-  id = "subnet-pub-a"
+  id = "subnet-04d5e6f708192a3b4"
 }
 
 import {
   to = awscc_ec2_subnet.prod_public_b
-  id = "subnet-pub-b"
+  id = "subnet-05e6f708192a3b4c5"
 }
 
 import {
   to = awscc_ec2_vpc.dev_vpc
-  id = "vpc-0b2dev"
+  id = "vpc-0b2d3f4051627384a"
 }
 
 import {
   to = awscc_ec2_vpc.prod_vpc
-  id = "vpc-0a1prod"
+  id = "vpc-0a1c2e3f405162738"
 }
 
 import {
@@ -182,7 +182,7 @@ import {
 
 import {
   to = awscc_kms_key.data_key
-  id = "1f2e3d4c-data"
+  id = "1f2e3d4c-5b6a-4789-90ab-cdef01234567"
 }
 
 import {

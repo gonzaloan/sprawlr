@@ -3,7 +3,7 @@
 import type { Index } from "./graph";
 import { nameList } from "./format";
 import type { AccessLevel, ArchNode, ChangeRow, Principal, ServiceAccess, Snapshot } from "./types";
-import { displayName } from "./vocabulary";
+import { displayName, envName } from "./vocabulary";
 
 const PURPOSE: Record<string, string> = {
   lambda_function: "Runs code when something calls it.",
@@ -11,7 +11,7 @@ const PURPOSE: Record<string, string> = {
   ecs_cluster: "Groups ECS services and tasks.",
   eks_cluster: "Runs Kubernetes.",
   ec2_instance: "A virtual server.",
-  iam_role: "Gives permissions to whatever takes it on.",
+  iam_role: "Gives permissions to whatever assumes it.",
   iam_policy: "A set of permissions.",
   dynamo_table: "Stores items by key.",
   s3_bucket: "Stores files (objects).",
@@ -288,7 +288,23 @@ export interface Allowed {
   conditional: boolean;
 }
 
-/** The roles whose policies reach a resource: by name first, then those that reach every one. */
+/** Who may use a component and as what it runs, in a few words over the full list. `admins`: how many may do anything anywhere. */
+export function permissionsSaid(roles: ArchNode[], allowed: Allowed[], admins = 0): string {
+  const runs = roles.length ? `runs as ${roles.map(displayName).join(", ")}` : null;
+  const besides = admins ? `, besides ${admins} with full access` : "";
+  const reach = allowed.length ? `${allowed.length === 1 ? "1 role" : `${allowed.length} roles`} may use it${besides}` : null;
+  return [runs, reach].filter(Boolean).join(", ");
+}
+
+/** A grant to do anything to everything, with nothing kept out: read-only access, or all but IAM, isn't one. */
+const isFull = (a: ServiceAccess) =>
+  a.allow && a.service === "*" && a.everything && a.levels.includes("full") && !a.conditional && !a.except_actions.length && !a.except_resources.length;
+
+/** The roles with full access to the account, this resource included. */
+export const adminsOver = (ix: Index, id: string): ArchNode[] =>
+  ix.snap.nodes.filter((role) => role.id !== id && (accessOf(role) ?? []).some((a) => isFull(a) && a.targets.includes(id)));
+
+/** The roles whose policies reach a resource: by name first, then those that reach every one. Those of `adminsOver` are apart. */
 export function allowedIn(ix: Index, id: string): Allowed[] {
   if (!id.startsWith("arn:")) return [];
   const out: Allowed[] = [];
@@ -297,7 +313,8 @@ export function allowedIn(ix: Index, id: string): Allowed[] {
     // Rust names every resource a row reaches, service-wide grants included, after denies.
     const rows = (accessOf(role) ?? []).filter((a) => a.allow && a.targets.includes(id));
     if (!rows.length) continue;
-    const broadest = rows.find((a) => a.service === "*") ?? rows.find((a) => a.everything);
+    if (rows.some(isFull)) continue;
+    const broadest = rows.find((a) => a.service === "*" && a.everything) ?? rows.find((a) => a.everything);
     out.push({
       role,
       what: levelWords([...new Set(rows.flatMap((a) => a.levels))]),
@@ -325,6 +342,11 @@ const yesNo: Show = (v) => (v ? "Yes" : "No");
 const unit = (u: string): Show => (v) => `${v} ${u}`;
 const lastPart = (s: string) => s.split(/[/:]/).pop() ?? s;
 const list = (v: unknown) => (Array.isArray(v) ? v.map(String) : []);
+/** "customerId (string)": an attribute of a table and what it holds. */
+const keySaid: Show = (v) => {
+  const { name, type } = v as { name: string; type: string };
+  return `${name} (${{ S: "string", N: "number", B: "binary" }[type] ?? type})`;
+};
 const named = (words: Record<string, string>): Show => (v) => words[String(v)] ?? String(v);
 const daysAgo = (d: number) => (d === 0 ? "Today" : d === 1 ? "Yesterday" : `${d} days ago`);
 
@@ -361,6 +383,8 @@ const SETTINGS: [key: string, label: string, show?: Show][] = [
   ["engine", "Engine"],
   ["multi_az", "Multi-AZ", yesNo],
   ["encrypted", "Encrypted", yesNo],
+  ["key", "Key", keySaid],
+  ["sort_key", "Sort key", keySaid],
   ["billing_mode", "Capacity mode", named({ PAY_PER_REQUEST: "On demand", PROVISIONED: "Provisioned" })],
   ["pitr", "Point-in-time recovery", onOff],
   ["stream", "Stream"],
@@ -410,7 +434,7 @@ const SETTINGS: [key: string, label: string, show?: Show][] = [
 ];
 
 /** Shown by other sections of the panel, or folded into another setting. */
-const ELSEWHERE = new Set(["placeholder", "metrics", "alarms", "policies", "broad_permissions", "activity", "log_errors", "access", "trust", "aws_managed_policies", "last_used_region"]);
+const ELSEWHERE = new Set(["placeholder", "metrics", "alarms", "told_by_alarms", "policies", "broad_permissions", "activity", "log_errors", "access", "trust", "aws_managed_policies", "last_used_region"]);
 
 const humanise = (key: string) => key.charAt(0).toUpperCase() + key.slice(1).replace(/_/g, " ");
 
@@ -418,7 +442,10 @@ function plain(v: unknown): string | null {
   if (v === null || v === undefined) return null;
   if (typeof v === "boolean") return v ? "Yes" : "No";
   if (Array.isArray(v)) return v.length ? v.map(String).join(", ") : null;
-  if (typeof v === "object") return null; // left to the JSON view
+  if (typeof v === "object") {
+    const parts = Object.entries(v).flatMap(([k, x]) => (plain(x) === null ? [] : [`${humanise(k)}: ${plain(x)}`]));
+    return parts.join(", ") || null;
+  }
   return String(v);
 }
 
@@ -442,11 +469,53 @@ export function settingsOf(n: ArchNode, nameOf: NameOf = () => undefined): Setti
   return out;
 }
 
-/** What sprawlr worked out or measured: other sections show it, so the JSON view leaves it out. */
-const DERIVED = new Set(["placeholder", "metrics", "alarms", "broad_permissions", "activity", "access", "trust", "log_errors"]);
+/** What names a resource or its surroundings: different in every environment, so a difference says nothing. */
+const OWN_NAMES = new Set([
+  "cluster", "task_definition", "stream", "dead_letter_queue", "endpoint", "domain", "aliases", "state", "az", "cidr", "managed_by",
+  "group_id", "subnet_id", "vpc_id", "instance_id", "instances", "subnets", "security_groups", "log_groups", "instance_profiles",
+  "created_days", "last_used_days", "last_rotated_days", "permissions_boundary", "subnet_group", "env_keys",
+]);
+/** "nat_gateway_id", "dns", "DomainArn": how a name of its own is written, whatever the kind. */
+const NAMES_ITSELF = /(^|_)(arn|id|dns|endpoint|url)s?$|(Arn|Id|Endpoint|Url|Name)s?$/;
+const comparable = (n: ArchNode) => settingsOf({ ...n, attrs: Object.fromEntries(Object.entries(n.attrs ?? {}).filter(([k]) => !OWN_NAMES.has(k) && !NAMES_ITSELF.test(k))) });
 
-/** The attributes as read, for the JSON view. */
-export const rawAttrs = (n: ArchNode): Record<string, unknown> => Object.fromEntries(Object.entries(n.attrs ?? {}).filter(([k]) => !DERIVED.has(k)));
+/** The same component in the other environments, by its kind and its name. */
+export function twinsOf(ix: Index, n: ArchNode): ArchNode[] {
+  if (!n.env) return [];
+  const env = envName(n.env.value);
+  const alike = (x: ArchNode) => x.kind.type === n.kind.type && x.kind.name === n.kind.name && displayName(x) === displayName(n);
+  return ix.snap.nodes.filter((x) => !!x.env && envName(x.env.value) !== env && alike(x));
+}
 
-/** The rows of the last comparison that are about this resource. */
-export const changesAbout = (snap: Snapshot, id: string): ChangeRow[] => (snap.changes?.rows ?? []).filter((r) => r.id === id);
+/** Each setting, by its label, that another environment's copy has otherwise, and what it has there. */
+export type Beside = Map<string, { env: string; value: string }[]>;
+
+export function settingsBeside(ix: Index, n: ArchNode): Beside {
+  const beside: Beside = new Map();
+  const valuesOf = (x: ArchNode) => new Map(comparable(x).map((s) => [s.label, s.value]));
+  const variables = (x: ArchNode) => list((x.attrs as { env_keys?: unknown } | null)?.env_keys);
+  // One the scan only heard of has no settings to compare.
+  for (const twin of twinsOf(ix, n).filter((x) => !x.attrs?.placeholder)) {
+    const add = (label: string, value: string) => beside.set(label, [...(beside.get(label) ?? []), { env: envName(twin.env!.value), value }]);
+    const [mine, theirs] = [valuesOf(n), valuesOf(twin)];
+    for (const label of new Set([...mine.keys(), ...theirs.keys()])) if (mine.get(label) !== theirs.get(label)) add(label, theirs.get(label) ?? "not set");
+    const [here, there] = [variables(n), variables(twin)];
+    const [without, extra] = [here.filter((k) => !there.includes(k)), there.filter((k) => !here.includes(k))];
+    const said = [without.length && `without ${nameList(without)}`, extra.length && `with ${nameList(extra)}`].filter(Boolean).join(", ");
+    if (said) add("Environment variables", said);
+  }
+  return beside;
+}
+
+/** "4 differ from dev", over the settings that do. */
+export function differsSaid(beside: Beside): string | null {
+  const envs = [...new Set([...beside.values()].flat().map((o) => o.env))];
+  return beside.size ? `${beside.size} ${beside.size === 1 ? "differs" : "differ"} from ${nameList(envs)}` : null;
+}
+
+/** The rows of the last comparison that are about this resource, without its name: they are read beside it. */
+export function changesAbout(snap: Snapshot, id: string): ChangeRow[] {
+  const n = snap.nodes.find((x) => x.id === id);
+  const named = n ? `${displayName(n)}: ` : "";
+  return (snap.changes?.rows ?? []).filter((r) => r.id === id).map((r) => (named && r.text.startsWith(named) ? { ...r, text: r.text.slice(named.length) } : r));
+}

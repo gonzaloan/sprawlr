@@ -88,6 +88,8 @@ export interface Changes {
   findings_resolved: string[];
   attention_new: string[];
   attention_resolved: string[];
+  /** What tells apart what is new of those: its rule and its component. A scan from before 0.2.0 has none. */
+  new_keys?: string[];
   level: [Level, Level] | null;
   health: { resource: ChangeItem; before: Health; after: Health }[];
   new_errors: string[];
@@ -101,13 +103,15 @@ export interface ChangeRow {
   label: string;
   text: string;
   id: string | null;
+  /** The item of "what needs attention" it is, when it is one. */
+  key?: string;
 }
 
 // ---- status.rs
 
 export type Level = "act_now" | "plan_for_it" | "all_clear" | "not_measured";
 
-export type Target = { type: "flow"; id: string } | { type: "node"; id: string } | { type: "cleanup" };
+export type Target = { type: "flow"; id: string } | { type: "node"; id: string } | { type: "cleanup" } | { type: "attention" };
 
 export interface StatusItem {
   key: string;
@@ -175,6 +179,8 @@ export interface Flow {
   runs_24h: number | null;
   /** The caller's path once (the most any of its components saw), plus the background. */
   errors_24h: number;
+  /** When all of them came in the last hours, how many: a failure under way. */
+  errors_within_h?: number | null;
   /** Errors a day at each component, its share of any shared with other flows. */
   errors_at?: { node: string; count: number }[];
   /** Components on it that do its work but count no errors sprawlr can read: a zero there isn't "none". */
@@ -241,7 +247,7 @@ export interface Alarm {
 
 // ---- iam.rs (role attributes)
 
-/** attrs.trust entries: who a role's trust policy lets take it on. Condition values are never kept. */
+/** attrs.trust entries: who a role's trust policy lets assume it. Condition values are never kept. */
 export interface Principal {
   kind: "service" | "account" | "role" | "user" | "federated" | "deleted" | "anyone";
   id: string;

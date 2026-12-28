@@ -3,6 +3,7 @@
 
 use crate::{Progress, ScanContext};
 use aws_sdk_cloudwatchlogs::types::{QueryStatus, ResultField};
+use chrono::{DateTime, Utc};
 use sprawlr_domain::logs::{group, LogErrors, Row};
 use sprawlr_domain::{ArchGraph, NodeId};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -48,20 +49,59 @@ pub fn rows_by_group(results: &[Vec<ResultField>]) -> BTreeMap<String, Vec<Row>>
     out
 }
 
-pub async fn apply(g: &mut ArchGraph, ctx: &ScanContext, progress: &Progress) -> Vec<String> {
-    match run(g, ctx, progress).await {
+/// The log groups to query in a region, with who writes to each. `of` is what bounds the bill: only the
+/// components asked for, or all of them.
+fn wanted_groups(g: &ArchGraph, of: Option<&BTreeSet<NodeId>>, region: &str) -> BTreeMap<String, Vec<NodeId>> {
+    let mut wanted: BTreeMap<String, Vec<NodeId>> = BTreeMap::new();
+    for n in g.nodes().filter(|n| n.region.as_deref() == Some(region) && of.is_none_or(|ids| ids.contains(&n.id))) {
+        for lg in groups_of(n) {
+            wanted.entry(lg).or_default().push(n.id.clone());
+        }
+    }
+    wanted
+}
+
+/// What reading a set of log groups gave.
+#[derive(Default)]
+struct Reads {
+    rows: BTreeMap<String, Vec<Row>>,
+    /// Groups whose query never finished. They are not known to be free of errors.
+    unread: BTreeSet<String>,
+}
+
+/// Keeps what was read on each component, merged into patterns. One with a group that could not be read
+/// stays as it was: "no errors" is only said of logs that were read.
+fn keep(g: &mut ArchGraph, wanted: &BTreeMap<String, Vec<NodeId>>, queried: &[String], reads: &Reads, at: DateTime<Utc>) {
+    let mut per_node: BTreeMap<&NodeId, BTreeSet<&String>> = BTreeMap::new();
+    for lg in queried {
+        for id in wanted.get(lg).into_iter().flatten() {
+            per_node.entry(id).or_default().insert(lg);
+        }
+    }
+    for (id, lgs) in per_node {
+        if lgs.iter().any(|lg| reads.unread.contains(*lg)) {
+            continue;
+        }
+        let (total, patterns) = group(lgs.iter().flat_map(|lg| reads.rows.get(*lg).cloned().unwrap_or_default()));
+        let l = LogErrors { hours: HOURS, log_groups: lgs.into_iter().cloned().collect(), total, patterns, read_at: Some(at) };
+        if let Some(n) = g.node_mut(id) {
+            if !n.attrs.is_object() {
+                n.attrs = serde_json::json!({});
+            }
+            n.attrs["log_errors"] = serde_json::to_value(l).unwrap_or_default();
+        }
+    }
+}
+
+pub async fn apply(g: &mut ArchGraph, of: Option<&BTreeSet<NodeId>>, ctx: &ScanContext, progress: &Progress) -> Vec<String> {
+    match run(g, of, ctx, progress).await {
         Ok(w) => w,
         Err(e) => vec![format!("{}/logs: {}", ctx.region, crate::describe(&e))],
     }
 }
 
-async fn run(g: &mut ArchGraph, ctx: &ScanContext, progress: &Progress) -> anyhow::Result<Vec<String>> {
-    let mut wanted: BTreeMap<String, Vec<NodeId>> = BTreeMap::new();
-    for n in g.nodes().filter(|n| n.region.as_deref() == Some(ctx.region.as_str())) {
-        for lg in groups_of(n) {
-            wanted.entry(lg).or_default().push(n.id.clone());
-        }
-    }
+async fn run(g: &mut ArchGraph, of: Option<&BTreeSet<NodeId>>, ctx: &ScanContext, progress: &Progress) -> anyhow::Result<Vec<String>> {
+    let wanted = wanted_groups(g, of, &ctx.region);
     if wanted.is_empty() {
         return Ok(vec![]);
     }
@@ -79,9 +119,9 @@ async fn run(g: &mut ArchGraph, ctx: &ScanContext, progress: &Progress) -> anyho
     }
 
     progress(format!("{}: reading error lines from {} log groups", ctx.region, groups.len()));
-    let end = chrono::Utc::now().timestamp();
+    let end = Utc::now().timestamp();
     let start = end - i64::from(HOURS) * 3600;
-    let mut rows: BTreeMap<String, Vec<Row>> = BTreeMap::new();
+    let mut reads = Reads::default();
     let mut warnings = Vec::new();
     for batch in groups.chunks(PER_QUERY) {
         let id = c
@@ -95,58 +135,86 @@ async fn run(g: &mut ArchGraph, ctx: &ScanContext, progress: &Progress) -> anyho
             .query_id()
             .unwrap_or_default()
             .to_string();
-        let mut done = false;
+        let mut ended = None;
         for _ in 0..90 {
             tokio::time::sleep(Duration::from_secs(1)).await;
             let r = c.get_query_results().query_id(&id).send().await?;
             match r.status() {
                 Some(QueryStatus::Complete) => {
                     for (lg, list) in rows_by_group(r.results()) {
-                        rows.entry(lg).or_default().extend(list);
+                        reads.rows.entry(lg).or_default().extend(list);
                     }
-                    done = true;
+                    ended = Some(QueryStatus::Complete);
                     break;
                 }
-                Some(QueryStatus::Failed | QueryStatus::Cancelled | QueryStatus::Timeout) => {
-                    warnings.push(format!("{}/logs: a Logs Insights query ended as {:?}", ctx.region, r.status()));
-                    done = true;
+                Some(s @ (QueryStatus::Failed | QueryStatus::Cancelled | QueryStatus::Timeout)) => {
+                    warnings.push(format!("{}/logs: a Logs Insights query ended as {}", ctx.region, s.as_str()));
+                    ended = Some(s.clone());
                     break;
                 }
                 _ => {}
             }
         }
-        if !done {
+        if ended != Some(QueryStatus::Complete) {
+            reads.unread.extend(batch.iter().cloned());
+        }
+        if ended.is_none() {
             let _ = c.stop_query().query_id(&id).send().await;
             warnings.push(format!("{}/logs: a Logs Insights query took over 90 s and was stopped", ctx.region));
         }
     }
 
-    // Per resource: every group it writes to, merged into patterns.
-    let mut per_node: BTreeMap<NodeId, BTreeSet<String>> = BTreeMap::new();
-    for lg in &groups {
-        for id in &wanted[lg] {
-            per_node.entry(id.clone()).or_default().insert(lg.clone());
-        }
-    }
-    for (id, lgs) in per_node {
-        let (total, patterns) = group(lgs.iter().flat_map(|lg| rows.get(lg).cloned().unwrap_or_default()));
-        let l = LogErrors { hours: HOURS, log_groups: lgs.into_iter().collect(), total, patterns, read_at: Some(chrono::Utc::now()) };
-        if let Some(n) = g.node_mut(&id) {
-            if !n.attrs.is_object() {
-                n.attrs = serde_json::json!({});
-            }
-            n.attrs["log_errors"] = serde_json::to_value(l).unwrap_or_default();
-        }
-    }
+    keep(g, &wanted, &groups, &reads, Utc::now());
     Ok(warnings)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sprawlr_domain::{Node, NodeKind};
 
     fn field(k: &str, v: &str) -> ResultField {
         ResultField::builder().field(k).value(v).build()
+    }
+
+    fn writing_to(id: &str, groups: &[&str]) -> Node {
+        let mut n = Node::new(id, NodeKind::LambdaFunction, id);
+        n.region = Some("us-east-1".into());
+        n.attrs = serde_json::json!({ "log_groups": groups });
+        n
+    }
+
+    fn graph(nodes: Vec<Node>) -> ArchGraph {
+        let mut g = ArchGraph::default();
+        for n in nodes {
+            g.upsert_node(n);
+        }
+        g
+    }
+
+    #[test]
+    fn only_the_logs_of_what_was_asked_for_are_queried() {
+        let mut elsewhere = writing_to("c", &["/c"]);
+        elsewhere.region = Some("eu-west-1".into());
+        let g = graph(vec![writing_to("a", &["/a", "/shared"]), writing_to("b", &["/b", "/shared"]), elsewhere]);
+        let groups = |of: Option<&BTreeSet<NodeId>>| wanted_groups(&g, of, "us-east-1").into_keys().collect::<Vec<_>>();
+        assert_eq!(groups(Some(&BTreeSet::from(["a".into()]))), ["/a", "/shared"]);
+        assert_eq!(groups(None), ["/a", "/b", "/shared"]);
+        assert!(groups(Some(&BTreeSet::new())).is_empty());
+    }
+
+    #[test]
+    fn logs_that_could_not_be_read_are_not_logs_without_errors() {
+        let mut g = graph(vec![writing_to("a", &["/a"]), writing_to("b", &["/b", "/late"]), writing_to("c", &["/late"])]);
+        g.node_mut(&"c".into()).unwrap().attrs["log_errors"] = serde_json::json!({ "total": 7.0 });
+        let wanted = wanted_groups(&g, None, "us-east-1");
+        let row = Row { message: "boom".into(), count: 2.0, last_seen: None };
+        let reads = Reads { rows: BTreeMap::from([("/b".into(), vec![row])]), unread: BTreeSet::from(["/late".into()]) };
+        keep(&mut g, &wanted, &["/a".into(), "/b".into(), "/late".into()], &reads, Utc::now());
+        let total = |id: &str| g.node(&id.into()).unwrap().attrs.get("log_errors").map(|l| l["total"].as_f64().unwrap());
+        assert_eq!(total("a"), Some(0.0), "read, and it wrote none");
+        assert_eq!(total("b"), None, "half of its logs is not an answer");
+        assert_eq!(total("c"), Some(7.0), "what was read before stays");
     }
 
     #[test]

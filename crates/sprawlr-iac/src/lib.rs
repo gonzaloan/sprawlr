@@ -16,6 +16,8 @@ pub mod plan;
 pub mod readme;
 pub mod schema;
 pub mod select;
+pub mod settings;
+mod starter;
 pub mod terraform;
 
 pub use design::Design;

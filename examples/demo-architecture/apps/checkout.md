@@ -101,7 +101,7 @@ Thick arrows were seen in traffic, plain arrows are configured, dotted arrows ar
 | checkout-notifications | Messages published | 7.2k (last 24 h) |  |
 | checkout-notifications | Failed deliveries | 0 (last 24 h) |  |
 | checkout-order-events | Messages sent | 9.6k (last 24 h) |  |
-| checkout-order-events | Messages waiting | 3.5 (latest) |  |
+| checkout-order-events | Messages waiting | 4 (latest) |  |
 | checkout-order-events | Oldest message age | 11 s (latest) |  |
 | checkout-orders-db | CPU | 53 % (latest) |  |
 | checkout-orders-db | Database connections | 120 (latest) |  |
@@ -169,9 +169,9 @@ Secret values are never read; only names, usage and rotation settings.
 
 ## What breaks if something fails
 
-- **checkout-notifications** (prod): checkout-alb, checkout-api, checkout-cdn, checkout-email-sender, hooks.slack.com (third party)
-- **checkout-order-events** (prod): InvoiceProcessor (billing), MonthlyClose (billing), checkout-alb, checkout-api, checkout-cdn
+- **checkout-notifications** (prod): checkout-alb, checkout-api, checkout-cdn, checkout-email-sender
 - **checkout-orders-db** (prod): checkout-alb, checkout-api, checkout-cdn, report-generator (reporting)
+- **checkout-order-events** (prod): checkout-alb, checkout-api, checkout-cdn
 - **checkout/prod/db-credentials** (prod): checkout-alb, checkout-api, checkout-cdn
 - **checkout-api** (prod): checkout-alb, checkout-cdn
 - **checkout-orders-db-dev** (dev): checkout-api, report-generator (reporting)

@@ -1,7 +1,7 @@
 // Where things sit on the laid-out diagram besides its routes: a tile's chips, its dot, a box's name,
 // and the step numbers and labels that keep off them. Pure geometry on the layout, at the scale shown.
-import type { TileSignal } from "../../domain";
-import type { Layout, Point } from "./layout";
+import { stepsSaid, type CanvasBox, type TileSignal } from "../../domain";
+import type { Layout, Placed, Point } from "./layout";
 import { placeMarks, type Mark, type Rect } from "./route";
 
 /** Where a chip hangs: over the top edge or under the bottom one, so far in from the left or the right side. */
@@ -82,11 +82,66 @@ export function originsOf(l: Layout): (id: string) => { x: number; y: number } {
   return abs;
 }
 
-/** A box's name (Region, VPC, subnets) sits in its top-left corner, at the readable scale up to 1.35 (styles.css). */
+/**
+ * How large a box's name is at the zoom an account is read at (styles.css): an app's grows all the way
+ * out, but past this the rest of the diagram isn't read. How far in from its box it sits, and its band.
+ */
+const nameScale = (box: CanvasBox) => (box.box === "app" ? 1.7 : 1.35);
+const NAME_IN = 8;
+const NAME_H = 28;
+/** How far a name keeps from a line beside it, and how far it moves at a time to clear one. */
+const NAME_CLEAR = 6;
+const NAME_STEP = 4;
+
+/**
+ * How far in from its box's left side each name sits: in the corner, or moved along, by no more than
+ * its own width, to the first place no line enters under it, so an arrow is not cut in two. Placed
+ * for its largest size, so zooming never moves it; with no such place, it stays in the corner.
+ */
+export function nameOffsets(l: Layout): Map<string, number> {
+  const abs = originsOf(l);
+  const lines = [...l.routes.values()];
+  const out = new Map<string, number>();
+  for (const pl of l.placed) {
+    if (pl.item.kind !== "box") continue;
+    const { x, y } = abs(pl.item.id);
+    const scale = nameScale(pl.item);
+    const w = (pl.item.label.length * 6.6 + 16) * scale;
+    const [top, bottom] = [y, y + NAME_H * scale];
+    const crossed = (at: number) =>
+      lines.some((pts) =>
+        pts.slice(1).some((p, i) => {
+          const a = pts[i];
+          return Math.max(a.y, p.y) > top && Math.min(a.y, p.y) < bottom && Math.max(a.x, p.x) > x + at - NAME_CLEAR && Math.min(a.x, p.x) < x + at + w + NAME_CLEAR;
+        }),
+      );
+    const furthest = NAME_IN + Math.min(w, pl.w - w - 2 * NAME_IN);
+    let at = NAME_IN;
+    while (at <= furthest && crossed(at)) at += NAME_STEP;
+    out.set(pl.item.id, at <= furthest ? at : NAME_IN);
+  }
+  return out;
+}
+
+/** The space each box's name takes, at the readable scale up to its largest. */
 export function boxNamesOf(l: Layout, k: number): Rect[] {
   const abs = originsOf(l);
-  const s = Math.min(k, 1.35);
-  return l.placed.flatMap((pl) => (pl.item.kind === "box" ? [{ ...abs(pl.item.id), w: Math.min(pl.w, (pl.item.label.length * 8 + 28) * s), h: 28 * s }] : []));
+  const offsets = nameOffsets(l);
+  return l.placed.flatMap((pl) => {
+    if (pl.item.kind !== "box") return [];
+    const at = abs(pl.item.id);
+    const inset = offsets.get(pl.item.id)! - NAME_IN;
+    const s = Math.min(k, nameScale(pl.item));
+    return [{ x: at.x + inset, y: at.y, w: Math.min(pl.w - inset, (pl.item.label.length * 8 + 28) * s), h: NAME_H * s }];
+  });
+}
+
+/** Every box around the components in `ids`: with something lit, the boxes that hold none of it fade too. */
+export function boxesHolding(placed: Placed[], ids: ReadonlySet<string>): Set<string> {
+  const parentOf = new Map(placed.map((pl) => [pl.item.id, pl.parent]));
+  const out = new Set<string>();
+  for (const id of ids) for (let box = parentOf.get(id); box && !out.has(box); box = parentOf.get(box)) out.add(box);
+  return out;
 }
 
 /** The dot on a tile's top-right corner, centred 1px in from it (styles.css: 12px, 5px out), at scale `k`. */
@@ -137,7 +192,7 @@ export function marksOn(
     .filter((x) => x.badges.length)
     .sort((a, b) => Math.min(...a.badges) - Math.min(...b.badges))
     .map((x) => {
-      const text = x.badges.join(", ");
+      const text = stepsSaid(x.badges);
       return { id: x.l.id, pts: l.routes.get(x.l.id) ?? [], w: (18 + text.length * 7) * k, h: 22 * k, prefer: "start" as const };
     });
   const labels: Mark[] = lines

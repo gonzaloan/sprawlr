@@ -24,7 +24,16 @@ impl B {
         n.region = Some(REGION.into());
         n.parent = Some(NodeId(parent.into()));
         n.tags = tags.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        // What writes logs has its groups, as a scan reads them.
+        let group = match n.kind {
+            NodeKind::LambdaFunction => Some(format!("/aws/lambda/{name}")),
+            NodeKind::EcsService => Some(format!("/ecs/{name}")),
+            _ => None,
+        };
         n.attrs = attrs;
+        if let Some(group) = group {
+            n.attrs["log_groups"] = json!([group]);
+        }
         n.health = health;
         self.g.upsert_node(n);
     }
@@ -72,6 +81,11 @@ fn daily(base: f64, swing: f64) -> Vec<Option<f64>> {
         .collect()
 }
 
+/// What is only ever counted whole: messages waiting.
+fn whole(values: Vec<Option<f64>>) -> Vec<Option<f64>> {
+    values.into_iter().map(|v| v.map(f64::round)).collect()
+}
+
 /// Mostly zero, with the given counts in the last hours.
 fn bursts(tail: &[f64]) -> Vec<Option<f64>> {
     let mut v = vec![Some(0.0); 24];
@@ -113,20 +127,20 @@ pub fn demo_graph() -> ArchGraph {
     b.g.upsert_node(Node::new("internet", Internet, "Internet"));
 
     // ---------------------------------------------------------------- network
-    let prod_vpc = arn("ec2", "vpc/vpc-0a1prod");
-    let dev_vpc = arn("ec2", "vpc/vpc-0b2dev");
+    let prod_vpc = arn("ec2", "vpc/vpc-0a1c2e3f405162738");
+    let dev_vpc = arn("ec2", "vpc/vpc-0b2d3f4051627384a");
     b.node(&prod_vpc, Vpc, "prod-vpc", &region, &[("Name", "prod-vpc")], json!({"cidr": "10.0.0.0/16"}), Unknown);
     b.node(&dev_vpc, Vpc, "dev-vpc", &region, &[("Name", "dev-vpc")], json!({"cidr": "10.1.0.0/16"}), Unknown);
     for (id, name, az, public) in [
-        ("subnet-pub-a", "prod-public-a", "us-east-1a", true),
-        ("subnet-pub-b", "prod-public-b", "us-east-1b", true),
-        ("subnet-priv-a", "prod-private-a", "us-east-1a", false),
-        ("subnet-priv-b", "prod-private-b", "us-east-1b", false),
+        ("subnet-04d5e6f708192a3b4", "prod-public-a", "us-east-1a", true),
+        ("subnet-05e6f708192a3b4c5", "prod-public-b", "us-east-1b", true),
+        ("subnet-02b3c4d5e6f708192", "prod-private-a", "us-east-1a", false),
+        ("subnet-03c4d5e6f708192a3", "prod-private-b", "us-east-1b", false),
     ] {
         b.node(&arn("ec2", &format!("subnet/{id}")), Subnet, name, &prod_vpc, &[], json!({"az": az, "auto_public_ip": public}), Unknown);
     }
     b.node(
-        &arn("ec2", "subnet/subnet-dev-a"),
+        &arn("ec2", "subnet/subnet-01a2b3c4d5e6f7081"),
         Subnet,
         "dev-private-a",
         &dev_vpc,
@@ -137,7 +151,7 @@ pub fn demo_graph() -> ArchGraph {
 
     let sg = |id: &str| arn("ec2", &format!("security-group/{id}"));
     b.node(
-        &sg("sg-alb"),
+        &sg("sg-0a1b2c3d4e5f60718"),
         SecurityGroup,
         "checkout-alb-sg",
         &prod_vpc,
@@ -145,16 +159,16 @@ pub fn demo_graph() -> ArchGraph {
         json!({"ingress": ["tcp 443"], "open_to_internet": true}),
         Unknown,
     );
-    b.node(&sg("sg-api"), SecurityGroup, "checkout-api-sg", &prod_vpc, &[], json!({"ingress": ["tcp 8080"]}), Unknown);
-    b.node(&sg("sg-db"), SecurityGroup, "orders-db-sg", &prod_vpc, &[], json!({"ingress": ["tcp 5432"]}), Unknown);
-    b.edge("internet", &sg("sg-alb"), NetworkReachable, &[(Permitted, "ec2:security_group_ingress")]);
-    b.edge(&sg("sg-alb"), &sg("sg-api"), NetworkReachable, &[(Permitted, "ec2:security_group_ingress")]);
-    b.edge(&sg("sg-api"), &sg("sg-db"), NetworkReachable, &[(Permitted, "ec2:security_group_ingress")]);
+    b.node(&sg("sg-0b2c3d4e5f6071829"), SecurityGroup, "checkout-api-sg", &prod_vpc, &[], json!({"ingress": ["tcp 8080"]}), Unknown);
+    b.node(&sg("sg-0c3d4e5f60718293a"), SecurityGroup, "orders-db-sg", &prod_vpc, &[], json!({"ingress": ["tcp 5432"]}), Unknown);
+    b.edge("internet", &sg("sg-0a1b2c3d4e5f60718"), NetworkReachable, &[(Permitted, "ec2:security_group_ingress")]);
+    b.edge(&sg("sg-0a1b2c3d4e5f60718"), &sg("sg-0b2c3d4e5f6071829"), NetworkReachable, &[(Permitted, "ec2:security_group_ingress")]);
+    b.edge(&sg("sg-0b2c3d4e5f6071829"), &sg("sg-0c3d4e5f60718293a"), NetworkReachable, &[(Permitted, "ec2:security_group_ingress")]);
 
     // ---------------------------------------------------------------- shared platform
     let bus = arn("events", "event-bus/platform-events");
     b.node(&bus, EventBus, "platform-events", &region, &[], json!({}), Ok);
-    let kms = arn("kms", "key/1f2e3d4c-data");
+    let kms = arn("kms", "key/1f2e3d4c-5b6a-4789-90ab-cdef01234567");
     b.node(&kms, KmsKey, "data-key", &region, &[], json!({"rotation_enabled": true}), Unknown);
 
     // ---------------------------------------------------------------- checkout (prod) — tagged
@@ -176,17 +190,17 @@ pub fn demo_graph() -> ArchGraph {
         "checkout-alb",
         &prod_vpc,
         &ck,
-        json!({"scheme": "internet-facing", "subnets": ["prod-public-a", "prod-public-b"], "security_groups": [sg("sg-alb")]}),
+        json!({"scheme": "internet-facing", "subnets": ["prod-public-a", "prod-public-b"], "security_groups": [sg("sg-0a1b2c3d4e5f60718")]}),
         Ok,
     );
-    b.node(&api, EcsService, "checkout-api", &prod_vpc, &ck, json!({"cluster": "prod-cluster", "launch_type": "FARGATE", "desired": 4, "task_definition": "checkout-api:42", "images": ["111122223333.dkr.ecr.us-east-1.amazonaws.com/checkout-api:2026.11.3"], "cpu": "1024", "memory": "2048", "subnets": ["prod-private-a", "prod-private-b"], "security_groups": [sg("sg-api")]}), Ok);
+    b.node(&api, EcsService, "checkout-api", &prod_vpc, &ck, json!({"cluster": "prod-cluster", "launch_type": "FARGATE", "desired": 4, "task_definition": "checkout-api:42", "images": ["111122223333.dkr.ecr.us-east-1.amazonaws.com/checkout-api:2026.11.3"], "cpu": "1024", "memory": "2048", "subnets": ["prod-private-a", "prod-private-b"], "security_groups": [sg("sg-0b2c3d4e5f6071829")]}), Ok);
     b.node(
         &db,
         RdsCluster,
         "checkout-orders-db",
         &prod_vpc,
         &ck,
-        json!({"engine": "aurora-postgresql", "multi_az": true, "encrypted": true, "security_groups": [sg("sg-db")], "subnet_group": "checkout-db", "subnets": ["prod-private-a", "prod-private-b"]}),
+        json!({"engine": "aurora-postgresql", "multi_az": true, "encrypted": true, "security_groups": [sg("sg-0c3d4e5f60718293a")], "subnet_group": "checkout-db", "subnets": ["prod-private-a", "prod-private-b"]}),
         Warning,
     );
     b.node(
@@ -250,7 +264,7 @@ pub fn demo_graph() -> ArchGraph {
         "BillingStack-prod-InvoicesTable7D1E0A-1ABC",
         &region,
         &bl,
-        json!({"billing_mode": "PAY_PER_REQUEST", "pitr": true}),
+        json!({"billing_mode": "PAY_PER_REQUEST", "pitr": true, "key": {"name": "invoiceId", "type": "S"}}),
         Ok,
     );
     b.node(
@@ -366,7 +380,7 @@ pub fn demo_graph() -> ArchGraph {
     let rp = [("app", "reporting"), ("env", "prod")];
     let uploads = "arn:aws:s3:::reports-uploads".to_string();
     let jobs = arn("sqs", "reports-jobs");
-    let worker = arn("ec2", "instance/i-0reports7a1");
+    let worker = arn("ec2", "instance/i-0a7b1c2d3e4f50617");
     let output = "arn:aws:s3:::reports-output".to_string();
     let wrole = format!("arn:aws:iam::{ACCT}:role/reports-worker-role");
     b.node(&uploads, S3Bucket, "reports-uploads", &region, &rp, json!({"public_access_block": true, "versioning": false}), Ok);
@@ -381,7 +395,7 @@ pub fn demo_graph() -> ArchGraph {
     );
     b.node(&arn("sqs", "reports-jobs-dlq"), SqsQueue, "reports-jobs-dlq", &region, &rp, json!({"fifo": false}), Ok);
     b.node(&worker, Ec2Instance, "reports-worker", &prod_vpc, &rp,
-        json!({"instance_id": "i-0reports7a1", "instance_type": "m6i.large", "state": "running", "public_ip": false, "subnets": ["prod-private-a"], "security_groups": [sg("sg-api")]}), Ok);
+        json!({"instance_id": "i-0a7b1c2d3e4f50617", "instance_type": "m6i.large", "state": "running", "public_ip": false, "subnets": ["prod-private-a"], "security_groups": [sg("sg-0b2c3d4e5f6071829")]}), Ok);
     b.node(&output, S3Bucket, "reports-output", &region, &rp, json!({"public_access_block": true, "versioning": true}), Ok);
     let doc = json!({"Statement": [
         {"Effect": "Allow", "Action": ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:ChangeMessageVisibility"], "Resource": jobs},
@@ -411,11 +425,12 @@ pub fn demo_graph() -> ArchGraph {
     b.node(&legacy, LambdaFunction, "legacy-export-job", &region, &[], json!({"runtime": "python3.9", "memory_mb": 1024}), Unknown);
     b.metrics(&legacy, vec![metric("invocations", "Invocations", "count", "Sum", bursts(&[]), None)]);
     b.g.node_mut(&NodeId(legacy.clone())).unwrap().attrs["activity"] = json!({"days": 14, "total": 0});
-    let nat = arn("ec2", "natgateway/nat-0legacy");
+    let nat = arn("ec2", "natgateway/nat-0f1e2d3c4b5a69788");
     b.node(&nat, NatGateway, "nat-legacy-dev", &dev_vpc, &[("env", "dev")], json!({"subnets": ["dev-private-a"]}), Unknown);
     b.metrics(&nat, vec![metric("bytes_out", "Bytes out", "bytes", "Sum", bursts(&[]), None)]);
+    b.g.node_mut(&NodeId(nat.clone())).unwrap().attrs["activity"] = json!({"days": 14, "total": 0});
     b.node(
-        &arn("ec2", "eip/eipalloc-0legacy"),
+        &arn("ec2", "eip/eipalloc-0a2b4c6d8e0f1a3b5"),
         Other("AWS::EC2::EIP".into()),
         "203.0.113.24",
         &region,
@@ -423,7 +438,7 @@ pub fn demo_graph() -> ArchGraph {
         json!({"associated": false}),
         Unknown,
     );
-    b.node(&sg("sg-migration"), SecurityGroup, "migration-2024-sg", &prod_vpc, &[], json!({"ingress": ["tcp 5432"]}), Unknown);
+    b.node(&sg("sg-0d4e5f60718293a4b"), SecurityGroup, "migration-2024-sg", &prod_vpc, &[], json!({"ingress": ["tcp 5432"]}), Unknown);
     b.node(
         &format!("arn:aws:iam::{ACCT}:role/ci-deploy-2023"),
         IamRole,
@@ -502,7 +517,7 @@ pub fn demo_graph() -> ArchGraph {
         &orders_q,
         vec![
             metric("sent", "Messages sent", "count", "Sum", daily(400.0, 220.0), None),
-            metric("backlog", "Messages waiting", "count", "Maximum", daily(6.0, 5.0), None),
+            metric("backlog", "Messages waiting", "count", "Maximum", whole(daily(6.0, 5.0)), None),
             metric("oldest_age", "Oldest message age", "s", "Maximum", daily(20.0, 18.0), None),
         ],
     );
@@ -607,7 +622,7 @@ pub fn demo_graph() -> ArchGraph {
         &jobs,
         vec![
             metric("sent", "Messages sent", "count", "Sum", daily(45.0, 30.0), None),
-            metric("backlog", "Messages waiting", "count", "Maximum", daily(3.0, 3.0), None),
+            metric("backlog", "Messages waiting", "count", "Maximum", whole(daily(3.0, 3.0)), None),
             metric("oldest_age", "Oldest message age", "s", "Maximum", daily(240.0, 200.0), None),
         ],
     );

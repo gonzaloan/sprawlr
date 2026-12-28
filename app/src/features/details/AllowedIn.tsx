@@ -1,10 +1,11 @@
 import { useState } from "react";
-import { displayName, type Allowed } from "../../domain";
+import { displayName, type Allowed, type ArchNode } from "../../domain";
+import { Links } from "../../ui/Links";
 
 const SHOWN = 6;
 
-/** The roles whose policies reach a resource: named ones first, then those that reach every one like it. */
-export function AllowedIn({ allowed, onSelect }: { allowed: Allowed[]; onSelect: (id: string) => void }) {
+/** The roles whose policies reach a resource: named ones first, then those that reach every one like it; those that reach everything, apart. */
+export function AllowedIn({ allowed, admins, onSelect }: { allowed: Allowed[]; admins: ArchNode[]; onSelect: (id: string) => void }) {
   const [all, setAll] = useState(false);
   if (!allowed.length) return null;
   const shown = all ? allowed : allowed.slice(0, SHOWN);
@@ -29,6 +30,11 @@ export function AllowedIn({ allowed, onSelect }: { allowed: Allowed[]; onSelect:
         <button className="btn--link small" onClick={() => setAll(!all)}>
           {all ? "Show fewer" : `Show all ${allowed.length}`}
         </button>
+      )}
+      {admins.length > 0 && (
+        <p className="small">
+          Besides, <Links of={admins.map((r) => ({ key: r.id, said: displayName(r), open: () => onSelect(r.id) }))} /> {admins.length === 1 ? "has" : "have"} full access to the whole account.
+        </p>
       )}
       <p className="muted small">Roles whose policies reach it, after denies of every action. Conditions, permissions boundaries and service control policies are not evaluated.</p>
     </section>

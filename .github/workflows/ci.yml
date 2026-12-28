@@ -58,3 +58,23 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+
+  generated-code:
+    name: Generated code (terraform validate, cfn-lint)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: hashicorp/setup-terraform@v3
+      # No account and no credentials: the providers' schemas say whether every argument exists and fits.
+      - name: Terraform of a design and of an export
+        run: |
+          for dir in examples/demo-design/terraform examples/demo-export/terraform; do
+            terraform -chdir="$dir" init -backend=false -input=false
+            terraform -chdir="$dir" validate
+          done
+      # A fixed version: a rule it learns later (a runtime AWS retires) shouldn't fail an unrelated change.
+      # The .import.json files say which resource each one is: they aren't templates.
+      - name: CloudFormation of a design and of an export
+        run: |
+          find examples -path '*/cloudformation/*.json' ! -name '*.import.json' -print0 |
+            xargs -0 pipx run cfn-lint==1.64.0 --non-zero-exit-code error --

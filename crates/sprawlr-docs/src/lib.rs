@@ -289,7 +289,7 @@ impl<'a> Ctx<'a> {
             let weakest = f
                 .nodes
                 .iter()
-                .filter_map(|id| ins.capacity.iter().find(|c| &c.node == id && c.headroom < 10.0))
+                .filter_map(|id| ins.capacity.iter().find(|c| &c.node == id && c.headroom < sprawlr_domain::insights::FAR_HEADROOM))
                 .min_by(|a, b| a.headroom.total_cmp(&b.headroom));
             let _ = writeln!(
                 s,
@@ -347,7 +347,7 @@ impl<'a> Ctx<'a> {
         if rows.is_empty() {
             return String::new();
         }
-        let mut s = String::from("## If traffic grows\n\nEach resource's busiest hour against its limit, and the traffic multiplier at which it saturates (assuming everything grows one to one).\n\n| Resource | Busiest hour | Limit | Saturates at |\n|---|---|---|---|\n");
+        let mut s = String::from("## If traffic grows\n\nEach resource's busiest hour against its limit, and how many times today's traffic reaches it (if everything grows alike).\n\n| Resource | Busiest hour | Limit | Reaches it at |\n|---|---|---|---|\n");
         for c in rows {
             let _ = writeln!(
                 s,
@@ -375,9 +375,9 @@ impl<'a> Ctx<'a> {
         );
         for l in &ins.lifecycle {
             let state = match l.state {
-                LifeState::Zombie => "Costs money, unused",
-                LifeState::Idle => "Idle",
-                LifeState::Orphaned => "Orphaned",
+                LifeState::Zombie => "Costs money",
+                LifeState::Idle => "No activity",
+                LifeState::Orphaned => "Nothing uses it",
             };
             let cost = l.monthly_cost.map(|c| format!("${c:.2}")).unwrap_or_else(|| "usage-based".into());
             let _ = writeln!(s, "| {} | {state} | {} | {cost} |", cell(&self.name(&l.node)), cell(&l.reason));
@@ -631,13 +631,7 @@ impl<'a> Ctx<'a> {
             .iter()
             .filter(|n| matches!(n.layer(), Layer::Data | Layer::Integration | Layer::Identity | Layer::Compute))
             .map(|n| {
-                let mut hit: Vec<String> = g
-                    .blast_radius(&n.id)
-                    .iter()
-                    .filter_map(|id| g.node(id))
-                    .filter(|m| m.kind != NodeKind::Internet)
-                    .map(|m| self.label(m, app))
-                    .collect();
+                let mut hit: Vec<String> = g.blast_radius(&n.id).iter().filter_map(|id| g.node(id)).map(|m| self.label(m, app)).collect();
                 hit.sort();
                 (*n, hit)
             })

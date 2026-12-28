@@ -18,6 +18,8 @@ export interface Index {
   inc: Map<string, ArchEdge[]>;
   /** Resources whose connections are known only from IAM (an EC2 worker: its code is out of sight). */
   iamMapped: Set<string>;
+  /** Resources only IAM connects to anything (the tables of a function that also talks to others): without it, nothing says who uses them. */
+  iamReached: Set<string>;
 }
 
 /** Connection that only an IAM policy allows: nothing in configuration or traffic shows it. */
@@ -27,7 +29,7 @@ const WORK = new Set(["reads", "writes", "publishes", "invokes", "subscribes", "
 
 /** Permission-only connections are hidden unless asked for, except where they are the only map. */
 export function shown(ix: Index, e: ArchEdge, permissions: boolean): boolean {
-  return permissions || !permissionOnly(e) || ix.iamMapped.has(e.from);
+  return permissions || !permissionOnly(e) || ix.iamMapped.has(e.from) || ix.iamReached.has(e.to);
 }
 
 export function buildIndex(snap: Snapshot): Index {
@@ -38,12 +40,13 @@ export function buildIndex(snap: Snapshot): Index {
     (out.get(e.from) ?? out.set(e.from, []).get(e.from)!).push(e);
     (inc.get(e.to) ?? inc.set(e.to, []).get(e.to)!).push(e);
   }
-  const iamMapped = new Set<string>();
-  for (const [id, list] of out) {
-    const work = list.filter((e) => WORK.has(e.kind));
-    if (work.length && work.every(permissionOnly)) iamMapped.add(id);
-  }
-  return { snap, byId, out, inc, iamMapped };
+  const onlyIam = (edges: ArchEdge[]) => {
+    const work = edges.filter((e) => WORK.has(e.kind));
+    return work.length > 0 && work.every(permissionOnly);
+  };
+  const iamMapped = new Set([...out].filter(([, list]) => onlyIam(list)).map(([id]) => id));
+  const iamReached = new Set([...inc].filter(([id, list]) => onlyIam([...list, ...(out.get(id) ?? [])])).map(([id]) => id));
+  return { snap, byId, out, inc, iamMapped, iamReached };
 }
 
 /** Nearest VPC containing the node (the "territory" it lives in), if any. */
@@ -124,20 +127,84 @@ export function inEnvOf(ix: Index, n: ArchNode, env: string | null): boolean {
 /** Resources the map shows: everything except account/region scaffolding and raw network plumbing. */
 export const mappable = (n: ArchNode) => !["scope", "network"].includes(layerOf(n));
 
-/** Everything that breaks if `id` fails. Mirrors ArchGraph::blast_radius. */
-export function blastRadius(ix: Index, id: string): Set<string> {
-  const out = new Set<string>();
+/**
+ * Everything that breaks if `id` fails: what needs it, directly or not. What only hands work on (a
+ * queue to its dead-letter queue, a bucket's notices) goes on when nobody takes it, and so does what is
+ * outside the account; a consumer is one only when nothing else runs it, and what runs it never is.
+ * Mirrors ArchGraph::needing: `counts` leaves out connections, those only IAM allows for instance.
+ */
+export function blastRadius(ix: Index, id: string, counts: (e: ArchEdge) => boolean = () => true): Set<string> {
+  const broken = new Set<string>();
+  const idle = new Set<string>();
   const queue = [id];
   while (queue.length) {
-    const cur = queue.shift()!;
-    for (const e of ix.inc.get(cur) ?? []) {
-      if (!isRuntime(e) || out.has(e.from) || e.from === id) continue;
-      out.add(e.from);
-      queue.push(e.from);
+    const failed = queue.shift()!;
+    for (const e of ix.inc.get(failed) ?? []) {
+      if (e.from === id || !isRuntime(e) || !counts(e) || goesOnWithout(ix, e)) continue;
+      if (feeds(ix, e)) {
+        if (runsOnlyOn(ix, e.from, failed)) idle.add(e.from);
+      } else if (!broken.has(e.from)) {
+        broken.add(e.from);
+        queue.push(e.from);
+      }
     }
   }
-  return out;
+  return new Set([...broken, ...idle]);
 }
+
+/** What depends on `id`, by certainty: through connections configured or seen (it breaks), and only through what IAM allows (it might). Mirrors ArchGraph::dependents. */
+export function dependents(ix: Index, id: string): { sure: string[]; might: string[] } {
+  const sure = blastRadius(ix, id, (e) => !permissionOnly(e));
+  return { sure: [...sure], might: [...blastRadius(ix, id)].filter((x) => !sure.has(x)) };
+}
+
+const BUFFERS = new Set(["sqs_queue", "sns_topic", "event_bus", "kinesis_stream"]);
+const isBuffer = (n: ArchNode | undefined) => !!n && BUFFERS.has(n.kind.type);
+const HANDS_ON = new Set(["publishes", "invokes", "subscribes"]);
+
+/** Whether what a connection comes from keeps working when what it goes to fails. */
+function goesOnWithout(ix: Index, e: ArchEdge): boolean {
+  const n = ix.byId.get(e.from);
+  if (!n || layerOf(n) === "external") return true;
+  return HANDS_ON.has(e.kind) && (isBuffer(n) || layerOf(n) === "data");
+}
+
+/** Whether a connection is a consumer taking the work handed to it, rather than calling where it comes from. */
+const feeds = (ix: Index, e: ArchEdge) =>
+  e.kind === "subscribes" || (e.kind === "reads" && (isBuffer(ix.byId.get(e.to)) || e.evidence.some((v) => v.source === "lambda:event_source_mapping")));
+
+/**
+ * What goes on working with nothing more to take: what a queue that fails handed work to, and what
+ * the queues only it, or what it breaks, sent to. What is outside the account isn't followed.
+ */
+export function goesUnfed(ix: Index, id: string): string[] {
+  const { sure, might } = dependents(ix, id);
+  const stopped = new Set([...sure, id]);
+  // What might stop is said to, not to keep working.
+  const unsure = new Set(might);
+  const seen = (edges: ArchEdge[] | undefined) => (edges ?? []).filter((e) => !permissionOnly(e) && isRuntime(e));
+  const takers = (buffer: string) => seen(ix.inc.get(buffer)).filter((e) => feeds(ix, e)).map((e) => e.from);
+  const senders = (buffer: string) => [
+    ...seen(ix.inc.get(buffer)).filter((e) => !feeds(ix, e)).map((e) => e.from),
+    ...seen(ix.out.get(buffer)).filter((e) => feeds(ix, e)).map((e) => e.to),
+  ];
+  const buffers = ix.snap.nodes.filter(isBuffer).map((n) => n.id);
+  const dry = new Set([id]);
+  for (let before = 0; before < dry.size; ) {
+    before = dry.size;
+    for (const b of buffers) {
+      const from = senders(b);
+      if (from.length > 0 && from.every((s) => stopped.has(s) || dry.has(s))) dry.add(b);
+    }
+  }
+  const fed = (c: string) => !stopped.has(c) && !unsure.has(c) && !isBuffer(ix.byId.get(c)) && layerOf(ix.byId.get(c)!) !== "external";
+  return [...new Set([...dry].flatMap(takers))].filter(fed);
+}
+
+/** Whether a consumer has nothing else to run it than what `source` hands it. */
+const runsOnlyOn = (ix: Index, consumer: string, source: string) =>
+  !(ix.inc.get(consumer) ?? []).some((e) => e.kind === "invokes" || e.kind === "routes_to") &&
+  !(ix.out.get(consumer) ?? []).some((e) => e.to !== source && feeds(ix, e));
 
 /** The resources a security group guards: those that list it among their security groups. */
 export function guardedBy(ix: Index, sg: string): ArchNode[] {

@@ -13,10 +13,14 @@ import {
   managedPolicyNote,
   principalLabel,
   purposeOf,
-  rawAttrs,
+  adminsOver,
+  settingsBeside,
+  twinsOf,
+  differsSaid,
   runsAs,
   settingsOf,
   takenOnBy,
+  permissionsSaid,
   trustOf,
   unlistedManaged,
   type ArchNode,
@@ -81,6 +85,17 @@ describe("who can take a role on", () => {
     expect(names(runsAs(ix, prodApi))).toEqual(["checkout-api-task-role"]);
     expect(runsAs(ix, byName("checkout-orders-db").id)).toEqual([]);
   });
+
+  it("sums up who may use a component and as what it runs, before it is unfolded", () => {
+    const roles = [byName("checkout-api-task-role")];
+    expect(permissionsSaid(roles, [])).toBe("runs as checkout-api-task-role");
+    const reach = allowedIn(ix, byName("InvoicesTable").id);
+    expect(reach.length).toBeGreaterThan(1);
+    expect(permissionsSaid([], reach)).toBe(`${reach.length} roles may use it`);
+    expect(permissionsSaid([], reach, 1)).toBe(`${reach.length} roles may use it, besides 1 with full access`);
+    expect(permissionsSaid([], reach.slice(0, 1))).toBe("1 role may use it");
+    expect(permissionsSaid(roles, reach.slice(0, 1))).toBe("runs as checkout-api-task-role, 1 role may use it");
+  });
 });
 
 describe("what a role may do", () => {
@@ -124,7 +139,7 @@ describe("what a role may do", () => {
     expect([tables.what, names(tables.targets)]).toEqual(["write", ["InvoicesTable"]]);
   });
 
-  it("shows, for every role of the demo, who can take it on and what it may do", () => {
+  it("shows, for every role of the demo, who can assume it and what it may do", () => {
     const roles = snap.nodes.filter((n) => n.kind.type === "iam_role");
     expect(roles.length).toBeGreaterThan(3);
     for (const r of roles) expect([r.name, trustOf(r) !== null, accessOf(r) !== null]).toEqual([r.name, true, true]);
@@ -152,9 +167,29 @@ describe("who IAM lets into a resource", () => {
     const allowed = allowedIn(ix, byName("InvoicesTable").id);
     expect(allowed.map((a) => [a.role.name, a.what, a.scope])).toEqual([
       ["billing-invoice-role", "write", null],
-      ["ci-deploy-2023", "full access", "every resource"],
       ["reports-worker-role", "full access", "every table"],
     ]);
+  });
+
+  it("leaves out a role that may do anything anywhere: that is said once, of the role", () => {
+    const only = (id: string) => allowedIn(ix, id).map((a) => a.role.name);
+    expect(snap.nodes.some((n) => only(n.id).includes("ci-deploy-2023"))).toBe(false);
+    expect(adminsOver(ix, byName("InvoicesTable").id).map((r) => r.name)).toEqual(["ci-deploy-2023"]);
+  });
+
+  it("lists a role that may only read everything, or everything but something: that isn't full access", () => {
+    const admin = byName("ci-deploy-2023");
+    const table = byName("InvoicesTable").id;
+    const having = (more: object) => {
+      const access = (admin.attrs!.access as object[]).map((a) => ({ ...a, ...more }));
+      return buildIndex({ ...snap, nodes: snap.nodes.map((n) => (n.id === admin.id ? { ...n, attrs: { ...n.attrs, access } } : n)) });
+    };
+    for (const more of [{ levels: ["read"] }, { except_actions: ["iam:*"] }, { conditional: true }]) {
+      const two = having(more);
+      expect(allowedIn(two, table).map((a) => a.role.name)).toContain("ci-deploy-2023");
+      expect(adminsOver(two, table)).toEqual([]);
+    }
+    expect(allowedIn(having({ levels: ["read"] }), table).find((a) => a.role.id === admin.id)).toMatchObject({ what: "read", scope: "every resource" });
   });
 
   it("does not list a role as allowed into itself", () => {
@@ -168,6 +203,7 @@ describe("how a resource is set up", () => {
       expect.arrayContaining([
         { label: "Capacity mode", value: "On demand" },
         { label: "Point-in-time recovery", value: "On" },
+        { label: "Key", value: "invoiceId (string)" },
       ]),
     );
   });
@@ -184,11 +220,40 @@ describe("how a resource is set up", () => {
     expect(lastUsedOf(byName("InvoicesTable"))).toBeNull();
   });
 
-  it("keeps the attributes as read for the JSON view, policies included", () => {
-    const keys = Object.keys(rawAttrs(byName("reports-worker-role")));
-    expect(keys).toContain("policies");
-    expect(keys).not.toContain("access");
-    expect(keys).not.toContain("trust");
+  it("says beside each setting what the same component has in another environment, when it differs", () => {
+    const api = snap.nodes.find((n) => n.name === "checkout-api" && n.env?.value === "prod")!;
+    const beside = settingsBeside(ix, api);
+    expect(beside.get("Desired tasks")).toEqual([{ env: "dev", value: "1" }]);
+    expect(beside.get("CPU")).toEqual([{ env: "dev", value: "0.5 vCPU" }]);
+    // What is the same isn't repeated, and what always differs (its cluster, its revision) says nothing.
+    expect(beside.has("Launch type")).toBe(false);
+    expect(beside.has("Cluster")).toBe(false);
+    expect(beside.has("Task definition")).toBe(false);
+    expect(differsSaid(beside)).toMatch(/^\d differ from dev$/);
+    expect(settingsBeside(ix, byName("InvoicesTable")).size).toBe(0);
+  });
+
+  it("says what the other has and this one doesn't, and never compares two kinds AWS names apart", () => {
+    const made = (id: string, env: string, kind: ArchNode["kind"], attrs: object) => ({ ...byName("InvoicesTable"), id, name: "search", kind, env: { value: env, basis: "tag" }, attrs }) as unknown as ArchNode;
+    const queue = { type: "sqs_queue" };
+    const two = buildIndex({ ...snap, nodes: [made("p", "prod", queue, { dns: "p.example.com" }), made("d", "dev", queue, { dns: "d.example.com", max_receive_count: 5 })], edges: [] });
+    expect([...settingsBeside(two, two.byId.get("p")!).values()]).toEqual([[{ env: "dev", value: "5" }]]);
+    expect([...settingsBeside(two, two.byId.get("d")!).values()]).toEqual([[{ env: "prod", value: "not set" }]]);
+    const other = (name: string) => ({ type: "other", name });
+    const apart = buildIndex({ ...snap, nodes: [made("p", "prod", other("AWS::OpenSearchService::Domain"), {}), made("d", "dev", other("AWS::CodeBuild::Project"), {})], edges: [] });
+    expect(twinsOf(apart, apart.byId.get("p")!)).toEqual([]);
+  });
+
+  it("names the environment variables one environment has and the other lacks, not both lists", () => {
+    const [api, dev] = ["prod", "dev"].map((e) => snap.nodes.find((n) => n.name === "checkout-api" && n.env?.value === e)!);
+    const withKeys = (n: ArchNode, env_keys: string[]) => ({ ...n, attrs: { ...n.attrs, env_keys } });
+    const nodes = snap.nodes.map((n) => (n.id === api.id ? withKeys(n, ["DB", "QUEUE"]) : n.id === dev.id ? withKeys(n, ["DB", "DEBUG"]) : n));
+    const two = buildIndex({ ...snap, nodes });
+    expect(settingsBeside(two, two.byId.get(api.id)!).get("Environment variables")).toEqual([{ env: "dev", value: "without QUEUE, with DEBUG" }]);
+  });
+
+  it("writes a setting made of several as words too", () => {
+    expect(settingsOf({ ...byName("InvoicesTable"), attrs: { on_failure: { retries: 2, target: "dlq" } } })).toEqual([{ label: "On failure", value: "Retries: 2, Target: dlq" }]);
   });
 
   it("says when a role was last used and where", () => {
@@ -200,7 +265,7 @@ describe("how a resource is set up", () => {
     const db = snap.nodes.find((n) => n.name === "checkout-orders-db" && n.env?.value === "prod")!;
     const named = (id: string) => snap.nodes.find((n) => n.id === id)?.name;
     expect(settingsOf(db, named)).toEqual(expect.arrayContaining([{ label: "Security groups", value: "orders-db-sg" }]));
-    expect(settingsOf(db)).toEqual(expect.arrayContaining([{ label: "Security groups", value: "sg-db" }]));
+    expect(settingsOf(db)).toEqual(expect.arrayContaining([{ label: "Security groups", value: "sg-0c3d4e5f60718293a" }]));
   });
 
   it("keeps out what other sections show, and words unknown settings plainly after the known ones", () => {
@@ -214,7 +279,7 @@ describe("how a resource is set up", () => {
 
 describe("the rest of the panel", () => {
   it("says what each kind of resource does", () => {
-    expect(purposeOf(byName("checkout-api-task-role"))).toBe("Gives permissions to whatever takes it on.");
+    expect(purposeOf(byName("checkout-api-task-role"))).toBe("Gives permissions to whatever assumes it.");
     expect(purposeOf(byName("InvoicesTable"))).toBe("Stores items by key.");
   });
 
@@ -222,5 +287,7 @@ describe("the rest of the panel", () => {
     const rows = changesAbout(snap, byName("InvoiceProcessor").id);
     expect(rows.length).toBeGreaterThan(0);
     expect(rows.every((r) => r.id === byName("InvoiceProcessor").id)).toBe(true);
+    // Its own panel names it already.
+    expect(rows.find((r) => r.tag === "changed")!.text).toBe("Timeout (s) 5 → 60");
   });
 });

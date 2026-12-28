@@ -24,6 +24,7 @@ fn main() {
         // First: a second launch focuses the running app instead of starting another.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| windows::open_main(app, None)))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_positioner::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec![IN_TRAY])))
@@ -64,6 +65,8 @@ fn main() {
             commands::scan,
             commands::refresh_health,
             commands::refresh_stored,
+            commands::read_component_errors,
+            commands::open_in_aws,
             commands::refresh_state,
             commands::last_snapshot,
             commands::open_main,

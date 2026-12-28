@@ -5,20 +5,26 @@ import {
   fmtCount,
   isStale,
   logsNoteOf,
+  refreshCostSaid,
   monthlyCost,
   changesLine,
   readAgo,
   statusOf,
-  type Priority,
+  urgencySaid,
   type Snapshot,
+  type Level,
+  type Priority,
   type Target,
 } from "../../domain";
 import { useBackend, type RefreshState } from "../../platform";
+import { whileBusy } from "../../ui/busy";
+import { Wordmark } from "../../ui/Wordmark";
 import { LevelMark } from "./LevelMark";
 import { RefreshLine } from "./RefreshLine";
 import { TraySettings } from "./TraySettings";
 
-const PRIORITY: Record<Priority, string> = { high: "Act now", medium: "Plan for it", low: "Good to know" };
+/** The urgency each level says over the list. */
+const LEVEL_PRIORITY: Partial<Record<Level | "stale", Priority>> = { act_now: "high", plan_for_it: "medium" };
 const IDLE: RefreshState = { state: "idle", next_at: null, background: false, paused: false, reads_error_logs: false, warnings: 0 };
 
 /** Every focusable control in the popover, in tab order. */
@@ -153,17 +159,18 @@ export function TrayPopover() {
           {top.length > 0 && (
             <section aria-label="What needs attention">
               <ul className="tray__list" data-list>
-                {top.map((it) => (
+                {top.map((it, i) => (
                   <li key={it.key}>
                     <button className={`tray__item tray__item--${it.priority}`} onClick={() => open(it.open)}>
-                      <span className="tray__prio">{PRIORITY[it.priority]}</span>
+                      {/* Said where it changes: the level over the list already says it of the first. */}
+                      <span className={it.priority === (top[i - 1]?.priority ?? LEVEL_PRIORITY[level]) ? "sr-only" : "tray__prio"}>{urgencySaid(it.priority)}</span>
                       <span className="tray__text">{it.title}</span>
                     </button>
                   </li>
                 ))}
               </ul>
               {status.items.length > TOP && (
-                <button className="btn--link small tray__more" onClick={() => open()}>
+                <button className="btn--link small tray__more" onClick={() => open({ type: "attention" })}>
                   See all {status.items.length} in sprawlr
                 </button>
               )}
@@ -195,7 +202,7 @@ export function TrayPopover() {
                 <li>
                   <button className="tray__row" onClick={() => open({ type: "cleanup" })}>
                     <span className="tray__text">
-                      {status.cleanup.resources} resources
+                      {status.cleanup.resources} {status.cleanup.resources === 1 ? "resource" : "resources"}
                       {status.cleanup.monthly_cost > 0 ? `, about ${monthlyCost(status.cleanup.monthly_cost)} a month` : ""}
                     </span>
                   </button>
@@ -208,7 +215,7 @@ export function TrayPopover() {
         <footer className="tray__foot">
           <RefreshLine refresh={refresh} readAt={snap.taken_at} />
           <div className="tray__actions">
-            <button className="btn btn--quiet" onClick={doRefresh} disabled={running || !backend.can.tray}>
+            <button className="btn btn--quiet" disabled={!backend.can.tray} {...whileBusy(running, doRefresh)}>
               {running ? "Refreshing…" : refresh.state === "idle" ? "Refresh health" : "Try again"}
             </button>
             <button className="btn" onClick={() => open()}>
@@ -216,11 +223,7 @@ export function TrayPopover() {
             </button>
           </div>
           <p className="muted small">
-            {!backend.can.tray
-              ? "Refreshing needs the desktop app."
-              : refresh.reads_error_logs
-                ? "A few cents of CloudWatch, plus Logs Insights per GB scanned."
-                : "A few cents of CloudWatch per refresh."}
+            {backend.can.tray ? refreshCostSaid(refresh.reads_error_logs) : "Refreshing needs the desktop app."}
           </p>
         </footer>
       </>
@@ -232,7 +235,7 @@ export function TrayPopover() {
       {view === "status" && (
         <header className="tray__bar">
           <div>
-            <span className="wordmark tray__brand">sprawlr</span>
+            <Wordmark />
             {snap && (
               <p className="muted small">
                 {backend.can.tray ? `${statusOf(snap)?.account ?? "Unknown account"}, ${profile ?? "default credentials"}` : "Demo account"}, read{" "}

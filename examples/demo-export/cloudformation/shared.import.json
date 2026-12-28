@@ -2,7 +2,7 @@
   {
     "LogicalResourceId": "EIP203011324",
     "ResourceIdentifier": {
-      "AllocationId": "eipalloc-0legacy",
+      "AllocationId": "eipalloc-0a2b4c6d8e0f1a3b5",
       "PublicIp": "203.0.113.24"
     },
     "ResourceType": "AWS::EC2::EIP"
@@ -10,84 +10,84 @@
   {
     "LogicalResourceId": "NatLegacyDev",
     "ResourceIdentifier": {
-      "NatGatewayId": "nat-0legacy"
+      "NatGatewayId": "nat-0f1e2d3c4b5a69788"
     },
     "ResourceType": "AWS::EC2::NatGateway"
   },
   {
     "LogicalResourceId": "CheckoutAlbSg",
     "ResourceIdentifier": {
-      "Id": "sg-alb"
+      "Id": "sg-0a1b2c3d4e5f60718"
     },
     "ResourceType": "AWS::EC2::SecurityGroup"
   },
   {
     "LogicalResourceId": "CheckoutApiSg",
     "ResourceIdentifier": {
-      "Id": "sg-api"
+      "Id": "sg-0b2c3d4e5f6071829"
     },
     "ResourceType": "AWS::EC2::SecurityGroup"
   },
   {
     "LogicalResourceId": "Migration2024Sg",
     "ResourceIdentifier": {
-      "Id": "sg-migration"
+      "Id": "sg-0d4e5f60718293a4b"
     },
     "ResourceType": "AWS::EC2::SecurityGroup"
   },
   {
     "LogicalResourceId": "OrdersDbSg",
     "ResourceIdentifier": {
-      "Id": "sg-db"
+      "Id": "sg-0c3d4e5f60718293a"
     },
     "ResourceType": "AWS::EC2::SecurityGroup"
   },
   {
     "LogicalResourceId": "DevPrivateA",
     "ResourceIdentifier": {
-      "SubnetId": "subnet-dev-a"
+      "SubnetId": "subnet-01a2b3c4d5e6f7081"
     },
     "ResourceType": "AWS::EC2::Subnet"
   },
   {
     "LogicalResourceId": "ProdPrivateA",
     "ResourceIdentifier": {
-      "SubnetId": "subnet-priv-a"
+      "SubnetId": "subnet-02b3c4d5e6f708192"
     },
     "ResourceType": "AWS::EC2::Subnet"
   },
   {
     "LogicalResourceId": "ProdPrivateB",
     "ResourceIdentifier": {
-      "SubnetId": "subnet-priv-b"
+      "SubnetId": "subnet-03c4d5e6f708192a3"
     },
     "ResourceType": "AWS::EC2::Subnet"
   },
   {
     "LogicalResourceId": "ProdPublicA",
     "ResourceIdentifier": {
-      "SubnetId": "subnet-pub-a"
+      "SubnetId": "subnet-04d5e6f708192a3b4"
     },
     "ResourceType": "AWS::EC2::Subnet"
   },
   {
     "LogicalResourceId": "ProdPublicB",
     "ResourceIdentifier": {
-      "SubnetId": "subnet-pub-b"
+      "SubnetId": "subnet-05e6f708192a3b4c5"
     },
     "ResourceType": "AWS::EC2::Subnet"
   },
   {
     "LogicalResourceId": "DevVpc",
     "ResourceIdentifier": {
-      "VpcId": "vpc-0b2dev"
+      "VpcId": "vpc-0b2d3f4051627384a"
     },
     "ResourceType": "AWS::EC2::VPC"
   },
   {
     "LogicalResourceId": "ProdVpc",
     "ResourceIdentifier": {
-      "VpcId": "vpc-0a1prod"
+      "VpcId": "vpc-0a1c2e3f405162738"
     },
     "ResourceType": "AWS::EC2::VPC"
   },
@@ -115,7 +115,7 @@
   {
     "LogicalResourceId": "DataKey",
     "ResourceIdentifier": {
-      "KeyId": "1f2e3d4c-data"
+      "KeyId": "1f2e3d4c-5b6a-4789-90ab-cdef01234567"
     },
     "ResourceType": "AWS::KMS::Key"
   },

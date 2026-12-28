@@ -44,7 +44,7 @@ export function ExportItems({ snapshot, demo, code, onCode }: Props) {
           <span className="muted small">The Terraform and CloudFormation the desktop app reads from the demo account. Opens on GitHub.</span>
         </a>
       ) : code ? (
-        <button className="exportitems__opt" onClick={onCode}>
+        <button className="exportitems__opt" data-closes onClick={onCode}>
           <strong>Code for {code.title}</strong>
           <span className="muted small">
             Terraform and CloudFormation from each resource's live configuration, with the documentation.{demo ? " For the demo, from fictional configurations." : ""}

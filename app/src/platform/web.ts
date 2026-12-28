@@ -17,11 +17,13 @@ const IDLE: RefreshState = { state: "idle", next_at: null, background: false, pa
 
 export function webBackend(demo: Snapshot): Backend {
   return {
-    can: { scan: false, saveDocsToFolder: false, exportCode: false, designToFolder: false, tray: false, historyKeys: false },
+    can: { scan: false, saveDocsToFolder: false, exportCode: false, designToFolder: false, tray: false, openInAws: false, readErrors: false, historyKeys: false },
     view: async () => (new URLSearchParams(window.location.search).get("view") === "tray" ? "tray" : "main"),
     listProfiles: async () => [],
     scan: desktopOnly("Scanning an account"),
     refreshHealth: desktopOnly("Refreshing"),
+    openInAws: desktopOnly("Opening AWS"),
+    readComponentErrors: desktopOnly("Reading logs"),
     // The tray preview reads the demo as if it were the stored scan.
     lastSnapshot: async () => (new URLSearchParams(window.location.search).get("view") === "tray" ? demo : null),
     saveDocs: async () => null,

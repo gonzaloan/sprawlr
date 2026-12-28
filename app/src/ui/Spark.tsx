@@ -1,4 +1,5 @@
-// Tiny 24-hour sparkline. Gaps (no datapoint) break the line instead of pretending zero.
+// Tiny 24-hour sparkline. Gaps (no datapoint) break the line instead of pretending zero, and a day of
+// zeros draws nothing: its figure says it.
 interface Props {
   values: (number | null)[];
   width: number;
@@ -9,28 +10,32 @@ interface Props {
 
 export function Spark({ values, width, height, tone = "ink", label }: Props) {
   const nums = values.filter((v): v is number => v !== null);
-  if (nums.length < 2) return null;
   const max = Math.max(...nums);
+  if (nums.length < 2 || max <= 0) return <span aria-hidden />;
   const min = Math.min(0, ...nums);
   const span = max - min || 1;
   const x = (i: number) => (i / (values.length - 1)) * width;
   const y = (v: number) => height - 1 - ((v - min) / span) * (height - 2);
 
-  let d = "";
-  let pen = false;
+  // Each stretch with data, as a line and as the area under it.
+  const stretches: string[][] = [[]];
   values.forEach((v, i) => {
-    if (v === null) {
-      pen = false;
-      return;
-    }
-    d += `${pen ? "L" : "M"}${x(i).toFixed(1)} ${y(v).toFixed(1)} `;
-    pen = true;
+    if (v === null) return void (stretches[stretches.length - 1].length && stretches.push([]));
+    stretches[stretches.length - 1].push(`${x(i).toFixed(1)} ${y(v).toFixed(1)}`);
   });
-  const color = tone === "alarm" ? "var(--alarm)" : "var(--ink-soft)";
+  const drawn = stretches.filter((s) => s.length > 0);
+  const line = drawn.map((s) => `M${s.join("L")}`).join("");
+  // One hour with data between two without is a point.
+  const points = drawn.filter((s) => s.length === 1).map((s) => s[0].split(" "));
+  const foot = (point: string) => `${point.split(" ")[0]} ${height}`;
+  const area = drawn.map((s) => `M${foot(s[0])}L${s.join("L")}L${foot(s[s.length - 1])}z`).join("");
   return (
-    <svg className="spark" width={width} height={height} viewBox={`0 0 ${width} ${height}`} role={label ? "img" : undefined} aria-label={label} aria-hidden={label ? undefined : true}>
-      <line x1="0" x2={width} y1={height - 0.5} y2={height - 0.5} stroke="var(--rule)" strokeWidth="1" />
-      <path d={d} fill="none" stroke={color} strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round" />
+    <svg className={`spark spark--${tone}`} width={width} height={height} viewBox={`0 0 ${width} ${height}`} role={label ? "img" : undefined} aria-label={label} aria-hidden={label ? undefined : true}>
+      <path className="spark__area" d={area} />
+      <path className="spark__line" d={line} />
+      {points.map(([cx, cy]) => (
+        <circle key={cx} className="spark__point" cx={cx} cy={cy} r={1.7} />
+      ))}
     </svg>
   );
 }

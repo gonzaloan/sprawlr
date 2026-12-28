@@ -2,7 +2,7 @@
   {
     "LogicalResourceId": "ReportsWorker",
     "ResourceIdentifier": {
-      "InstanceId": "i-0reports7a1"
+      "InstanceId": "i-0a7b1c2d3e4f50617"
     },
     "ResourceType": "AWS::EC2::Instance"
   },

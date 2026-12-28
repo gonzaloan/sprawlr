@@ -1,7 +1,7 @@
-import { disconnect, verbPhrase, type Design } from "../../domain";
+import { connect, disconnect, targetsFor, verbPhrase, type Design } from "../../domain";
 import { kindIn, nameIn, type Change } from "./shared";
 
-/** The line picked on the diagram: what it stands for, to remove. */
+/** The line picked on the diagram: what it stands for, to remove, and the other way it could join the two (reads, writes). */
 export function LineCard({
   design,
   at,
@@ -13,6 +13,9 @@ export function LineCard({
   onChange: Change;
   onDone: () => void;
 }) {
+  const { from, to } = design.connections[at[0]];
+  const others = targetsFor(design, from).find((t) => t.id === to)?.verbs ?? [];
+  const said = (verb: (typeof others)[number]) => verbPhrase(verb, kindIn(design, to));
   return (
     <section className="design__card" aria-label="Connection">
       <div className="design__cardhead">
@@ -49,6 +52,26 @@ export function LineCard({
           );
         })}
       </ul>
+      {others.map((verb) => (
+        <p key={verb} className="design__other">
+          <button
+            className="btn btn--small btn--quiet"
+            onClick={() => onChange(connect(design, from, to, verb))}
+          >
+            It also {said(verb)} it
+          </button>
+          {at.length === 1 && (
+            <button
+              className="linkish small"
+              onClick={() =>
+                onChange(connect(disconnect(design, at[0]), from, to, verb))
+              }
+            >
+              It only {said(verb)} it
+            </button>
+          )}
+        </p>
+      ))}
     </section>
   );
 }

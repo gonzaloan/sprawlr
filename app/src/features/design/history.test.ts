@@ -3,6 +3,7 @@ import {
   HISTORY_CAP,
   record,
   redo,
+  resumed,
   startHistory,
   undo,
   wouldRedo,
@@ -10,6 +11,15 @@ import {
 } from "./history";
 
 describe("design history", () => {
+  it("comes back only to the drawing it leads to", () => {
+    const left = record(startHistory("a"), "b");
+    expect(resumed(left, JSON.stringify("b"))).toBe(left);
+    // Another tab kept another drawing meanwhile: its steps are not these.
+    expect(resumed(left, JSON.stringify("c"))).toBeNull();
+    expect(resumed(left, null)).toBe(left);
+    expect(resumed(null, JSON.stringify("b"))).toBeNull();
+  });
+
   it("undoes and redoes several changes in order", () => {
     let h = startHistory("a");
     h = record(h, "b");

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import demo from "../demo/demo-snapshot.json";
 import cases from "../../../crates/sprawlr-iac/tests/design-checks.json";
+import shared from "../../../crates/sprawlr-iac/tests/design-settings.json";
 import { buildIndex } from "./graph";
 import { canvasModel, type CanvasBox, type CanvasItem } from "./canvas";
 import type { Snapshot } from "./types";
@@ -9,6 +10,11 @@ import {
   checkDesign,
   connect,
   connectionChoices,
+  joining,
+  looseSaid,
+  noticesOf,
+  slowSaid,
+  unheardSaid,
   connectsTo,
   designFrom,
   designSlug,
@@ -30,8 +36,12 @@ import {
   renameComponent,
   verbsFor,
   verbPhrase,
+  configure,
+  dropComponent,
+  openSaid,
   type Design,
 } from "./design";
+import { DESIGN_DEFAULTS, DESIGN_RUNTIMES, drawnSettings, otherRuntime, readSettings, typedKey } from "./designSettings";
 
 const orders = (): Design => {
   let d = emptyDesign("us-east-1");
@@ -155,6 +165,52 @@ describe("a design", () => {
     expect(connectionChoices(d, id("orders")).map((c) => c.text)).toEqual(["process-order reads orders", "create-order reads orders", "create-order writes orders"]);
   });
 
+  it("joins two components dragged one onto the other the likeliest way, or says why not", () => {
+    const d = orders();
+    const id = (name: string) => d.components.find((c) => c.name === name)!.id;
+    const bare = { ...d, connections: [] };
+    expect(joining(bare, id("create-order"), id("orders")).choice?.text).toBe("create-order writes orders");
+    // The only way there is, whichever end the drag starts at.
+    expect(joining(bare, id("orders"), id("create-order")).choice?.text).toBe("create-order writes orders");
+    expect(joining(bare, id("create-order"), id("emails")).choice?.text).toBe("create-order sends to emails");
+    expect(joining(bare, id("emails"), id("create-order")).choice?.text).toBe("emails delivers to create-order");
+    expect(joining(bare, id("orders-api"), id("orders"))).toEqual({ choice: null, why: "An API routes requests to a Lambda function." });
+    // A rule of the drawing says itself: this API already has its function.
+    const more = addComponent(d, "lambda_function", "list-orders");
+    const other = more.components.find((c) => c.name === "list-orders")!.id;
+    expect(joining(more, id("orders-api"), other)).toEqual({ choice: null, why: "An API routes to one function here: every route goes to it." });
+    expect(joining(d, id("orders-api"), id("create-order"))).toEqual({ choice: null, why: "orders-api and create-order are already connected." });
+    // The internet is drawn, and is no component: an API is reached from it as it is.
+    expect(joining(d, "internet", id("orders-api"))).toEqual({ choice: null, why: null });
+    expect(joining(d, id("orders-api"), "internet")).toEqual({ choice: null, why: null });
+  });
+
+  it("says what the code would create that nothing in the drawing uses", () => {
+    expect(looseSaid(orders())).toBeNull();
+    let d = addComponent(orders(), "http_api", "admin-api");
+    expect(looseSaid(d)).toBe("admin-api isn't connected to anything yet: the code creates it, and nothing uses it.");
+    expect(looseSaid(d, d.components.find((c) => c.name === "admin-api")!.id), "its card is open, to connect it").toBeNull();
+    d = addComponent(d, "s3_bucket", "avatars");
+    expect(looseSaid(d)).toBe("admin-api and avatars aren't connected to anything yet: the code creates them, and nothing uses them.");
+    // Alone in the drawing, there is nothing to connect it to.
+    expect(looseSaid(addComponent(emptyDesign("us-east-1"), "s3_bucket", "avatars"))).toBeNull();
+  });
+
+  it("says what nothing takes, and what an API stops waiting for", () => {
+    expect(noticesOf(orders()).filter((x) => !x.startsWith("Anyone"))).toEqual([]);
+    const id = (d: Design, name: string) => d.components.find((c) => c.name === name)!.id;
+    const d = orders();
+    const cut = { ...d, connections: d.connections.filter((l) => l.to !== id(d, "send-email")) };
+    expect(unheardSaid(cut)).toBe("Nothing takes what emails gets yet: draw what does, or it goes nowhere.");
+    // Nothing publishes to it either: that it is on its own is said already.
+    expect(unheardSaid(addComponent(orders(), "sns_topic", "news"))).toBeNull();
+    expect(slowSaid(configure(d, id(d, "create-order"), { timeout_s: 30 }))).toBeNull();
+    expect(slowSaid(configure(d, id(d, "create-order"), { timeout_s: 900 }))).toBe(
+      "An API waits 30 seconds at most: past that, whoever calls create-order gets an error, whatever its timeout.",
+    );
+    expect(slowSaid(configure(d, id(d, "send-email"), { timeout_s: 900 })), "a queue waits for it").toBeNull();
+  });
+
   it("never offers a loop, even while the design has another problem (a name being typed)", () => {
     const d = { ...orders(), name: "" };
     const id = (name: string) => d.components.find((c) => c.name === name)!.id;
@@ -239,17 +295,18 @@ describe("a design", () => {
     expect(note.left.map((x) => x.name)).not.toContain("Internet");
   });
 
-  it("says a start's note in two sentences, naming an app only when there is one", () => {
+  it("says a start's note in a sentence each, naming an app only when there is one", () => {
     const ix = buildIndex(demo as unknown as Snapshot);
     expect(startNoteSaid(startingFrom(ix, "billing", "prod"))).toEqual([
       "Added from other apps, as new resources: checkout-order-events, from checkout (it delivers to InvoiceProcessor).",
       "Not drawn: MonthlyClose (Step Functions state machines can't be drawn yet); api.stripe.com (outside your AWS account).",
+      "Not copied: each function's own code and variables (InvoiceProcessor has INVOICES_TABLE and STRIPE_API_KEY).",
     ]);
     const search = startingFrom(ix, "search", "prod");
     const bus = search.added.find((x) => x.name === "platform-events")!;
     expect(bus.app).toBeNull();
     expect(startNoteSaid(search)[0]).toContain(`platform-events (${bus.why})`);
-    expect(startNoteSaid({ added: [], left: [] })).toEqual([]);
+    expect(startNoteSaid({ added: [], left: [], functions: [], runtimes: [], tables: [] })).toEqual([]);
   });
 
   it("offers to start only from an app it can redraw mostly and connected, saying how much of it", () => {
@@ -271,6 +328,96 @@ describe("a design", () => {
     expect(parseDesign(JSON.stringify(orders()))).toEqual(orders());
     expect(parseDesign("{\"name\": 3}")).toBeNull();
     expect(parseDesign("not json")).toBeNull();
+  });
+});
+
+describe("a component dropped on the diagram", () => {
+  it("is named after its kind until it is given a name, each once", () => {
+    const one = dropComponent(emptyDesign("us-east-1"), "dynamo_table", null);
+    const two = dropComponent(one.design, "dynamo_table", null);
+    expect(two.design.components.map((c) => c.name)).toEqual(["table", "table-2"]);
+    expect([one.said, two.design.connections]).toEqual([null, []]);
+  });
+
+  it("dropped onto another is connected to it, the way the drawing reads", () => {
+    const d = orders();
+    const onto = (name: string) => d.components.find((c) => c.name === name)!.id;
+    expect(dropComponent(d, "s3_bucket", onto("send-email")).said).toBe("send-email writes it");
+    expect(dropComponent(d, "sns_topic", onto("emails")).said).toBe("it delivers to emails");
+    expect(dropComponent(d, "sns_topic", onto("orders")).said).toBeNull();
+  });
+});
+
+describe("how a component is set up", () => {
+  const ix = buildIndex(demo as unknown as Snapshot);
+  const billing = designFrom(ix, "billing", null);
+  const named = (d: Design, name: string) => d.components.find((c) => c.name === name)!;
+
+  it("keeps the language, memory, timeout and recovery each component has in the account", () => {
+    expect(named(billing, "InvoiceProcessor").settings).toEqual({ runtime: "python3.13", memory_mb: 512, timeout_s: 60 });
+    expect(named(billing, "InvoicesTable").settings).toEqual({ recovery: true, key: { name: "invoiceId", type: "S" } });
+    expect(checkDesign(billing)).toBeNull();
+  });
+
+  it("moves a runtime no code can be written for to the newest of its language, and says so", () => {
+    const old = { ...ix.snap.nodes.find((n) => n.kind.type === "lambda_function")!, attrs: { runtime: "python3.9" } };
+    expect(drawnSettings(old)).toEqual({ runtime: "python3.14" });
+    expect(drawnSettings({ ...old, attrs: { runtime: "java21" } })).toBeUndefined();
+    const note = { added: [], left: [], functions: [], runtimes: [{ name: "export-job", had: "java21", runs: "Node.js 24" }], tables: [] };
+    expect(startNoteSaid(note)).toEqual(["export-job runs java21 today and Node.js 24 here."]);
+  });
+
+  it("offers and decides what the generator does", () => {
+    expect(DESIGN_RUNTIMES.map((r) => [r.id, r.label])).toEqual(shared.runtimes);
+    expect(DESIGN_DEFAULTS).toEqual({ runtime: shared.runtimes[0][0], memory_mb: shared.memory_mb, timeout_s: shared.timeout_s, key: { name: shared.key, type: "S" } });
+  });
+
+  it("says a container image runs as code here", () => {
+    const fn = ix.snap.nodes.find((n) => n.kind.type === "lambda_function")!;
+    expect(otherRuntime({ ...fn, attrs: { runtime: null } })).toEqual({ had: "a container image", runs: "Node.js 24" });
+    expect(otherRuntime({ ...fn, attrs: {} }), "not read: nothing to say").toBeNull();
+  });
+
+  it("names a setting a file has wrong instead of dropping it", () => {
+    const d = orders();
+    const file = JSON.stringify({ ...d, components: d.components.map((c) => (c.name === "create-order" ? { ...c, settings: { memory_mb: 512.5 } } : c)) });
+    expect(checkDesign(parseDesign(file)!)).toBe("create-order's memory has to be 128 to 10240 MB.");
+  });
+
+  it("says what isn't copied: the code and the variables a function has of its own", () => {
+    expect(startNoteSaid(startingFrom(ix, "billing", null)).slice(-1)).toEqual([
+      "Not copied: each function's own code and variables (InvoiceProcessor has INVOICES_TABLE and STRIPE_API_KEY).",
+    ]);
+  });
+
+  it("names the tables whose key an older scan didn't read", () => {
+    const unread = buildIndex({ ...ix.snap, nodes: ix.snap.nodes.map((n) => (n.kind.type === "dynamo_table" ? { ...n, attrs: { pitr: true } } : n)) });
+    expect(startNoteSaid(startingFrom(unread, "billing", null)).at(-1)).toBe("Not known: the key of InvoicesTable. In the drawing it is a string named id: set yours in its card.");
+  });
+
+  it("takes a table's key as it is typed, and forgets one left blank", () => {
+    expect(typedKey(undefined, { name: "customer id" })).toEqual({ name: "customerid", type: "S" });
+    expect(typedKey({ name: "placedAt", type: "S" }, { type: "N" })).toEqual({ name: "placedAt", type: "N" });
+    expect(typedKey({ name: "placedAt", type: "N" }, { name: "" })).toBeUndefined();
+  });
+
+  it("reads a key from a file, and drops what isn't one", () => {
+    expect(readSettings({ key: { name: "pk" }, sort_key: { name: "sk", type: "N" } })).toEqual({ key: { name: "pk", type: "S" }, sort_key: { name: "sk", type: "N" } });
+    expect(readSettings({ key: "pk", sort_key: { type: "N" } })).toBeUndefined();
+  });
+
+  it("changes one setting at a time, survives being kept, and forgets what is back to unsaid", () => {
+    const d = orders();
+    const id = named(d, "create-order").id;
+    const set = configure(configure(d, id, { memory_mb: 512 }), id, { runtime: "python3.14" });
+    expect(named(set, "create-order").settings).toEqual({ memory_mb: 512, runtime: "python3.14" });
+    expect(parseDesign(JSON.stringify(set))).toEqual(set);
+    expect(configure(set, id, { memory_mb: undefined, runtime: undefined })).toEqual(d);
+  });
+
+  it("says an API is open to anyone once it answers", () => {
+    expect(openSaid(orders())).toBe("Anyone with the URL of orders-api can call it once deployed. The README says how to limit that.");
+    expect(openSaid(addComponent(emptyDesign("us-east-1"), "http_api", "orders-api"))).toBeNull();
   });
 });
 

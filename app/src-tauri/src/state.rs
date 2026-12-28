@@ -91,7 +91,7 @@ pub struct Desk {
 impl Desk {
     pub fn new(dir: std::path::PathBuf) -> Self {
         let snapshots = FileSnapshotStore::new(dir.join("last-snapshot.json"));
-        let current = snapshots.latest().ok().flatten().map(|s| Current::of(&s, 0)).unwrap_or_default();
+        let current = snapshots.latest().ok().flatten().map(|s| Current::of(&sprawlr_app::reread(&s), 0)).unwrap_or_default();
         Desk {
             snapshots,
             settings: FileSettingsStore::new(dir.join("settings.json")),

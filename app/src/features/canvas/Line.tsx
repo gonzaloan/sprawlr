@@ -1,6 +1,6 @@
 import { EdgeLabelRenderer, useStore, type Edge, type EdgeProps } from "@xyflow/react";
 import { readable } from "./Readable";
-import { EVIDENCE_LABEL, type CanvasLine } from "../../domain";
+import { EVIDENCE_LABEL, stepsSaid, type CanvasLine } from "../../domain";
 import type { Point } from "./layout";
 import { badgePoint, detour, DETOUR_CORNER, routePath, stepPoint } from "./route";
 
@@ -24,6 +24,7 @@ export type LineData = {
   onPick: (id: string) => void;
 };
 
+const CORNER = 12;
 
 /** A connection: solid when the caller waits, dashed when it happens later, dotted when only IAM allows it. */
 export function Line({ id, sourceX, sourceY, targetX, targetY, data }: EdgeProps<Edge<LineData>>) {
@@ -34,7 +35,7 @@ export function Line({ id, sourceX, sourceY, targetX, targetY, data }: EdgeProps
   // A long way round still goes around the boxes, with wide corners so it reads as a line.
   const curved = detour(routed);
   const pts = routed;
-  const d = routePath(pts, curved ? DETOUR_CORNER : 8);
+  const d = routePath(pts, curved ? DETOUR_CORNER : CORNER);
   const l = data.line;
   const cls = [
     "cline",
@@ -54,12 +55,14 @@ export function Line({ id, sourceX, sourceY, targetX, targetY, data }: EdgeProps
   // there, so their numbers don't pile up on it.
   const firstStretch = pts.length > 1 ? Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y) : 0;
   const first = data.markAt ?? stepPoint(pts, Math.max(14 + 12 * k, firstStretch / 2));
-  const text = data.badges.join(", ");
+  const text = stepsSaid(data.badges);
   const label = l.verbs.join(", ");
   const marker = data.hot || data.picked ? "url(#arrow-hot)" : data.lit && data.flow ? "url(#arrow-flow)" : data.lit ? "url(#arrow-lit)" : "url(#arrow)";
   return (
     <g className={cls}>
       <path className="cline__path" d={d} markerEnd={marker} />
+      {/* A flow lit moves the way its requests and events do. */}
+      {data.lit && data.flow && <path className="cline__pulse" d={d} />}
       <path className="cline__hit" d={d} onClick={() => data.onPick(id)}>
         <title>
           {data.drawing
@@ -73,7 +76,7 @@ export function Line({ id, sourceX, sourceY, targetX, targetY, data }: EdgeProps
           {data.badges.length > 0 ? (
             <div
               className={`cmark cmark--badge nodrag nopan${data.failing ? " is-failing" : ""}${data.hot ? " is-hot" : ""}`}
-              style={{ transform: `translate(${first.x}px, ${first.y}px) scale(${k}) translate(-50%, -50%)` }}
+              style={{ translate: `${first.x}px ${first.y}px`, scale: String(k) }}
               onClick={() => data.onPick(id)}
               aria-hidden
             >
@@ -82,7 +85,7 @@ export function Line({ id, sourceX, sourceY, targetX, targetY, data }: EdgeProps
           ) : (
             <div
               className="cmark cmark--label nodrag nopan"
-              style={{ transform: `translate(${at.x}px, ${at.y}px) scale(${k}) translate(-50%, -50%)` }}
+              style={{ translate: `${at.x}px ${at.y}px`, scale: String(k) }}
               onClick={() => data.onPick(id)}
               aria-hidden
             >
@@ -99,7 +102,7 @@ export function Line({ id, sourceX, sourceY, targetX, targetY, data }: EdgeProps
 export function Arrows() {
   const head = (id: string, cls: string) => (
     <marker id={id} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-      <path d="M0,0 L10,5 L0,10 z" className={cls} />
+      <path d="M1.2,1.4 L9,5 L1.2,8.6 L3,5 z" className={cls} />
     </marker>
   );
   return (

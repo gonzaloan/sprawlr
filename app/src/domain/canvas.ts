@@ -1,14 +1,18 @@
-// The account as one AWS architecture diagram: containers (AWS Cloud > Region > VPC > subnet tier),
-// the components in them, and one line per pair of components. Flows are numbered steps on it.
+// The account as one AWS architecture diagram: containers (AWS Cloud > Region > VPC > subnet tier, or
+// its apps when nothing runs in a VPC or its network would hide them), the components in them, and one
+// line per pair of components.
+// Flows are numbered steps on it.
 // Placement and wording only: every fact comes from the snapshot.
-import { architectureOf, type ZoneNote } from "./architecture";
-import { RANK, blastRadius, guardedBy, inEnv, otherEnv, shown, strength, type Index } from "./graph";
+import { architectureOf, type Architecture, type RegionPlan, type VpcPlan, type ZoneNote } from "./architecture";
+import { RANK, dependents, envChoices, guardedBy, inEnvOf, otherEnv, shown, strength, type Index } from "./graph";
 import { everythingView, hopVerb, type ViewNode } from "./views";
-import { SETUP_KINDS, edgeVerbTo, kindInfo, layerOf, pluralOf } from "./vocabulary";
+import { SETUP_KINDS, displayName, edgeVerbTo, groupLabel, inSentence, kindInfo, layerOf, nameWithin } from "./vocabulary";
 import type { ArchEdge, ArchNode, Changes, EvidenceKind, Flow, Insights, Lifecycle } from "./types";
 import type { Place } from "./location";
+import { fmtCount } from "./format";
+import { logErrorsOf } from "./signals";
 
-export type BoxKind = "cloud" | "region" | "vpc" | "public" | "private" | "subnets";
+export type BoxKind = "cloud" | "region" | "vpc" | "public" | "private" | "subnets" | "app" | "unread";
 
 export interface CanvasBox {
   kind: "box";
@@ -16,6 +20,8 @@ export interface CanvasBox {
   box: BoxKind;
   label: string;
   detail?: string;
+  /** The app it holds, when it is an app's box: its name opens it. */
+  app?: string;
   children: CanvasItem[];
 }
 
@@ -23,18 +29,20 @@ export interface CanvasTile {
   kind: "tile";
   id: string;
   node: ArchNode;
-  /** "Multi-AZ", "2 AZs": how many zones it is configured to span, where that is worth saying. */
+  /** "Multi-AZ", "2 AZs": how many zones it is configured to span, or the region it is in, where that is worth saying. */
   zones?: string;
   /** Shared network plumbing (a NAT gateway), drawn in the VPC that uses it. */
   shared?: boolean;
 }
 
-/** Several components of one kind in one container, drawn as one tile until opened. */
+/** Several components of one container drawn as one tile: its panel lists them. */
 export interface CanvasGroup {
   kind: "group";
   id: string;
   label: string;
   members: ArchNode[];
+  /** Nothing connects them: what the tile says of them. */
+  loose?: boolean;
 }
 
 export type CanvasItem = CanvasBox | CanvasTile | CanvasGroup;
@@ -52,24 +60,36 @@ export interface CanvasLine {
 }
 
 export interface CanvasModel {
+  /** The environment drawn; null for all of them. */
+  env: string | null;
   roots: CanvasItem[];
   lines: CanvasLine[];
   /** Where each resource is drawn: its own tile, or the group it is in. */
   drawnAs: Map<string, string>;
+  /** What the diagram calls a component whose box already says part of its name (`nameOn`). */
+  names: Map<string, string>;
 }
+
+/** A component by the name the diagram gives it, so a panel beside it and the diagram say the same. */
+export const nameOn = (m: Pick<CanvasModel, "names">, n: ArchNode): string => m.names.get(n.id) ?? displayName(n);
+
+/** A component as a panel about something of `app` names it: another app's by its whole name, which says whose it is. */
+export const nameBeside = (m: Pick<CanvasModel, "names">, app: string | null) => (n: ArchNode): string => (n.app?.value === app ? nameOn(m, n) : displayName(n));
 
 export interface CanvasOptions {
   env: string | null;
   /** Their steps are always drawn, even the hops the scan knows only from IAM. */
   flows: Flow[];
-  /** Groups the person opened. */
-  expanded?: ReadonlySet<string>;
-  /** Resources that must have their own tile (a flow's, a selection's): their groups open. */
-  open?: ReadonlySet<string>;
+  /** Every component on its own tile, by region (a design being drawn). */
+  whole?: boolean;
 }
 
 /** More of one kind than this in one container collapse into a single tile. */
 export const GROUP_ABOVE = 6;
+/** And more than this in one container that nothing connects, whatever their kind. */
+export const LOOSE_ABOVE = 2;
+/** The box of what no app is known for. */
+export const NO_APP = "Not in an app";
 
 export interface FlowStep {
   n: number;
@@ -83,15 +103,13 @@ export interface FlowStep {
 
 export type Highlight = { flow: Flow; steps: FlowStep[] } | { app: string } | { node: string } | { nodes: string[] };
 
-const pairId = (from: string, to: string) => `${from}>${to}`;
+/** A line is known by the two tiles it joins. */
+export const pairId = (from: string, to: string) => `${from}>${to}`;
 
 function zoneChip(note: ZoneNote | undefined): string | undefined {
   if (!note) return undefined;
   return note.zones ? undefined : note.label;
 }
-
-/** "7 Lambda functions", "7 EventBridge buses", "7 Step Functions state machines". */
-export const groupLabel = (count: number, kind: string): string => `${count} ${pluralOf(kind)}`;
 
 /**
  * How a connection reads on a diagram: a consumer reading a queue or subscribing to a topic is
@@ -145,6 +163,17 @@ function edgeBetween(ix: Index, from: string, to: string, kind?: ArchEdge["kind"
   return (ix.out.get(from) ?? []).find((e) => match(e, to)) ?? (ix.out.get(to) ?? []).find((e) => match(e, from));
 }
 
+/**
+ * Following a flow component by component, in the order of its list: the step that reaches this one
+ * (none for what it starts from), and the ones before and after it. Null when the flow doesn't go through it.
+ */
+export function stopAt(steps: FlowStep[], id: string): { step: number | null; of: number; before: string | null; after: string | null } | null {
+  const stops = [...new Set(steps.flatMap((s) => [s.from, s.to]))];
+  const i = stops.indexOf(id);
+  if (i < 0) return null;
+  return { step: steps.find((s) => s.to === id)?.n ?? null, of: steps.at(-1)!.n, before: stops[i - 1] ?? null, after: stops[i + 1] ?? null };
+}
+
 /** Where a component is in a flow, in its panel: where it starts, or the step that reaches it; null when neither. */
 export function placeInFlow(ix: Index, f: Flow, id: string): string | null {
   if (f.entry === id) return "starts here";
@@ -169,11 +198,17 @@ export function flowSteps(ix: Index, f: Flow): FlowStep[] {
 /** Whether a flow hands work on to a queue or an event: only then has it a background to count. */
 export const handsWorkOn = (steps: FlowStep[]) => steps.some((s) => s.stage > 0);
 
-/** Which kinds of line the diagram shown has: a legend explains only those. */
-export const legendKinds = (lines: CanvasLine[]) => ({
+/** Which kinds of line and which changes the diagram shown has: a legend explains only those. */
+export const legendKinds = (lines: CanvasLine[], signals: Iterable<TileSignal>) => ({
+  ...changesIn([...signals]),
   waits: lines.some((l) => !l.later && !l.iamOnly),
   later: lines.some((l) => l.later && !l.iamOnly),
   iamOnly: lines.some((l) => l.iamOnly),
+});
+
+const changesIn = (signals: TileSignal[]) => ({
+  isNew: signals.some((s) => s.change === "new"),
+  changed: signals.some((s) => s.change === "changed"),
 });
 
 /** What a group of a flow's steps is called. */
@@ -190,41 +225,97 @@ export const LEAST_ERRORS = 0.5;
 /** Whether a flow has errors worth a mark: at least one a day (its share of a shared component's can be a sliver). */
 export const hasErrors = (f: Flow) => f.errors_24h >= LEAST_ERRORS;
 
-export function canvasModel(ix: Index, { env, flows, expanded = new Set(), open = new Set() }: CanvasOptions): CanvasModel {
+/** The components a line would join: all else is on the diagram on its own. */
+function joinedIn(ix: Index, flows: Flow[], onDiagram: (id: string) => boolean): Set<string> {
+  const out = new Set<string>();
+  const join = (a: string, b: string) => {
+    if (a !== b && onDiagram(a) && onDiagram(b)) out.add(a).add(b);
+  };
+  for (const e of ix.snap.edges) if (e.kind !== "network_reachable" && shown(ix, e, false)) join(e.from, e.to);
+  for (const f of flows) for (const s of flowSteps(ix, f)) join(s.from, s.to);
+  return out;
+}
+
+/** The components of each app, the biggest first; what has none last. */
+function byApp(items: ViewNode[]): { app: string | null; items: ViewNode[] }[] {
+  const apps = new Map<string | null, ViewNode[]>();
+  for (const v of items) {
+    const app = v.node?.app?.value ?? null;
+    apps.set(app, [...(apps.get(app) ?? []), v]);
+  }
+  return [...apps.entries()]
+    .map(([app, items]) => ({ app, items }))
+    .sort((a, b) => Number(a.app === null) - Number(b.app === null) || b.items.length - a.items.length || (a.app ?? "").localeCompare(b.app ?? ""));
+}
+
+/** IAM roles, keys and secrets are how a component is set up, not boxes on the diagram. */
+const isTile = (v: ViewNode) => !!v.node && layerOf(v.node) !== "identity";
+const servicesOf = (r: RegionPlan) => r.services.flatMap((g) => g.items).filter(isTile);
+/** What runs in a VPC, tier by tier, and what is in none of its subnets last. */
+const inVpc = (p: VpcPlan): { item: ViewNode; note?: ZoneNote }[][] => [...p.tiers.map((t) => t.placed.filter((x) => !x.continued)), p.loose];
+const vpcsOf = (arch: Architecture) => arch.regions.flatMap((r) => r.vpcs);
+const severalApps = (items: ViewNode[]) => byApp(items).filter((g) => g.app !== null).length > 1;
+
+/** Whether an account's network would draw components of different apps as one tile ("34 Lambda functions"). */
+function mixesApps(arch: Architecture): boolean {
+  const containers = [arch.edge, ...arch.regions.map(servicesOf), ...vpcsOf(arch).flatMap((p) => inVpc(p).map((tier) => tier.map((x) => x.item)))];
+  return containers.some((items) => {
+    const kinds = new Map<string, ViewNode[]>();
+    for (const v of items.filter(isTile)) kinds.set(v.node!.kind.type, [...(kinds.get(v.node!.kind.type) ?? []), v]);
+    return [...kinds.values()].some((same) => same.length > GROUP_ABOVE && severalApps(same));
+  });
+}
+
+/**
+ * Whether an account is drawn by its apps: with no VPC they are what it is made of, and in a big one
+ * its network would pile up what each app has. The same in every environment with several apps, so
+ * switching keeps the shape.
+ */
+function drawnByApp(ix: Index): boolean {
+  const envs = envChoices(ix);
+  const archs = (envs.length ? envs : [null]).map((env) => architectureOf(ix, everythingView(ix, env, false), { env }));
+  return archs.every((a) => !vpcsOf(a).length) || archs.some(mixesApps);
+}
+
+export function canvasModel(ix: Index, { env, flows, whole = false }: CanvasOptions): CanvasModel {
   // Connections only IAM allows are drawn for components known no other way; a component's panel names the rest.
   const arch = architectureOf(ix, everythingView(ix, env, false), { env });
   const drawnAs = new Map<string, string>();
+  const names = new Map<string, string>();
 
-  // IAM roles, keys and secrets are how a component is set up, not boxes on the diagram.
+  const networked = vpcsOf(arch).flatMap((p) => inVpc(p).flat());
+  const everything = [...arch.edge, ...networked.map((x) => x.item), ...arch.regions.flatMap(servicesOf)];
+  const everyTile = new Set([...arch.users, ...arch.outside, ...everything].filter(isTile).map((v) => v.id));
+  const joined = joinedIn(ix, flows, (id) => everyTile.has(id));
+
   const tile = (v: ViewNode, note?: ZoneNote): CanvasTile | null => {
     const n = v.node!;
-    if (layerOf(n) === "identity" || drawnAs.has(n.id)) return null;
+    if (!isTile(v) || drawnAs.has(n.id)) return null;
     drawnAs.set(n.id, n.id);
     return { kind: "tile", id: n.id, node: n, ...(zoneChip(note) ? { zones: zoneChip(note) } : {}), ...(v.role === "neighbor" && !n.app ? { shared: true } : {}) };
   };
 
+  // What repeats is one tile: a pile of what nothing connects, and more of one kind than read at a glance.
   const collapse = (container: string, items: (CanvasItem | null)[]): CanvasItem[] => {
     const present = items.filter((i): i is CanvasItem => i !== null);
+    if (whole) return present;
+    const foldable = present.filter((i): i is CanvasTile => i.kind === "tile");
+    const loose = foldable.filter((t) => !joined.has(t.id));
+    const folds = new Map<string, CanvasGroup>();
+    const fold = (key: string, label: string, tiles: CanvasTile[], more: Partial<CanvasGroup> = {}) => {
+      const id = `group:${container}:${key}`;
+      const group: CanvasGroup = { kind: "group", id, label, members: tiles.map((t) => t.node), ...more };
+      for (const t of tiles) {
+        drawnAs.set(t.id, id);
+        folds.set(t.id, group);
+      }
+    };
+    if (loose.length > LOOSE_ABOVE) fold("loose", `${loose.length} not connected`, loose, { loose: true });
     const byType = new Map<string, CanvasTile[]>();
-    for (const i of present) if (i.kind === "tile") byType.set(i.node.kind.type, [...(byType.get(i.node.kind.type) ?? []), i]);
-    const out: CanvasItem[] = [];
-    const done = new Set<string>();
-    for (const i of present) {
-      if (i.kind !== "tile") {
-        out.push(i);
-        continue;
-      }
-      const same = byType.get(i.node.kind.type)!;
-      const id = `group:${container}:${i.node.kind.type}`;
-      const stays = same.length <= GROUP_ABOVE || expanded.has(id) || same.some((t) => open.has(t.id));
-      if (stays) out.push(i);
-      else if (!done.has(id)) {
-        done.add(id);
-        same.forEach((t) => drawnAs.set(t.id, id));
-        out.push({ kind: "group", id, label: groupLabel(same.length, kindInfo(i.node).label), members: same.map((t) => t.node) });
-      }
-    }
-    return out;
+    for (const t of foldable) if (!folds.has(t.id)) byType.set(t.node.kind.type, [...(byType.get(t.node.kind.type) ?? []), t]);
+    for (const [type, tiles] of byType) if (tiles.length > GROUP_ABOVE) fold(type, groupLabel(tiles.length, kindInfo(tiles[0].node).label), tiles);
+    // Each group where its first component was.
+    return [...new Set(present.map((i) => folds.get(i.id) ?? i))];
   };
 
   const box = (id: string, kind: BoxKind, label: string, detail: string | undefined, children: (CanvasItem | null)[]): CanvasBox | null => {
@@ -232,7 +323,28 @@ export function canvasModel(ix: Index, { env, flows, expanded = new Set(), open 
     return items.length ? { kind: "box", id, box: kind, label, ...(detail ? { detail } : {}), children: items } : null;
   };
 
-  const regions = arch.regions.map((r) => {
+  // Drawn by app, each one's entry points, code and data are together.
+  const notes = new Map(networked.map((x) => [x.item.id, x.note]));
+  const inItsApp = (v: ViewNode, region: string | undefined): CanvasTile | null => {
+    const t = tile(v, notes.get(v.id));
+    if (!t) return null;
+    // The cloud's name says the region of most: what is in another says so itself.
+    const elsewhere = t.node.region && t.node.region !== region ? t.node.region : null;
+    return { ...t, ...(elsewhere ? { zones: elsewhere } : {}) };
+  };
+  const appBoxes = (items: ViewNode[], region: string | undefined) =>
+    byApp(items).map(({ app, items }) => {
+      const tiles = items.map((v) => inItsApp(v, region));
+      if (app) shortNames(app, tiles.flatMap((t) => t?.node ?? [])).forEach((name, id) => names.set(id, name));
+      const drawn = box(`box:app:${app ?? ""}`, "app", app ?? NO_APP, undefined, tiles);
+      return drawn && app ? { ...drawn, app } : drawn;
+    });
+
+  const isByApp = !whole && severalApps(everything) && drawnByApp(ix);
+  const sizeOf = (r: RegionPlan) => servicesOf(r).length + r.vpcs.flatMap((p) => inVpc(p).flat()).length;
+  const known = arch.regions.filter((r) => r.region).sort((a, b) => sizeOf(b) - sizeOf(a));
+
+  const regions = (isByApp ? [] : arch.regions).map((r) => {
     const rid = `box:region:${r.region}`;
     return box(rid, "region", r.region ? `Region ${r.region}` : "Region not known", undefined, [
       ...r.vpcs.map((p) =>
@@ -247,14 +359,16 @@ export function canvasModel(ix: Index, { env, flows, expanded = new Set(), open 
             ),
           ),
           // AWS puts everything in a VPC in a subnet: when the scan didn't read which, say so.
-          box(`box:tier:${p.vpc.id}:unread`, "subnets", "Subnet not known", "In this VPC; the scan doesn't read which of its subnets.", p.loose.map((l) => tile(l.item, l.note))),
+          box(`box:tier:${p.vpc.id}:unread`, "unread", "Subnet not known", "In this VPC; the scan doesn't read which of its subnets.", p.loose.map((l) => tile(l.item, l.note))),
         ]),
       ),
-      ...r.services.flatMap((g) => g.items.map((v) => tile(v))),
+      ...servicesOf(r).map((v) => tile(v)),
     ]);
   });
   const account = ix.snap.nodes.find((n) => n.account)?.account;
-  const cloud = box("box:cloud", "cloud", "AWS Cloud", account ? `account ${account}` : undefined, [...arch.edge.map((v) => tile(v)), ...regions]);
+  const cloudLabel = isByApp && known.length ? `AWS Cloud, ${known.length > 1 ? "mostly " : ""}${known[0].region}` : "AWS Cloud";
+  const inCloud = isByApp ? appBoxes(everything, known[0]?.region) : [...arch.edge.map((v) => tile(v)), ...regions];
+  const cloud = box("box:cloud", "cloud", cloudLabel, account ? `account ${account}` : undefined, inCloud);
   const roots = collapse("root", [...arch.users.map((v) => tile(v)), cloud, ...arch.outside.map((v) => tile(v))]);
 
   // Each pair's ways of talking, with the evidence of each, so IAM-only reach never rides on a configured line.
@@ -291,7 +405,7 @@ export function canvasModel(ix: Index, { env, flows, expanded = new Set(), open 
     const verbs = main.map(([v]) => v);
     lines.push({ id, from: p.from, to: p.to, verbs, later: main.every(([, w]) => w.later), evidence, iamOnly: !configured.length });
   }
-  return { roots, lines, drawnAs };
+  return { env, roots, lines, drawnAs, names };
 }
 
 /** The line a step travels: drawn its way, or the other way when the diagram reads it reversed. */
@@ -312,18 +426,23 @@ export function stepBadges(m: CanvasModel, steps: FlowStep[]): Map<string, numbe
   return out;
 }
 
-/** What to select for a resource: its tile or group, or for a role, key or secret the components that use it. */
-export function drawnFor(m: CanvasModel, ix: Index, id: string): string[] {
-  const own = m.drawnAs.get(id);
-  if (own) return [own];
+/** The tile of a component, of the group it is in, or of a group itself. */
+const tileOf = (m: CanvasModel, id: string): string | undefined => m.drawnAs.get(id) ?? groupOf(m, id)?.id;
+
+/** The components a resource is seen as: itself when it is drawn, or for a role, key or secret the ones that use it. */
+function seenAs(m: CanvasModel, ix: Index, id: string): string[] {
+  if (tileOf(m, id)) return [id];
+  const drawn = (ids: string[]) => [...new Set(ids.filter((x) => m.drawnAs.has(x)))];
   // A security group is drawn as what it guards, not as what reaches it.
   if (ix.byId.get(id)?.kind.type === "security_group") {
-    const guarded = guardedBy(ix, id).map((n) => m.drawnAs.get(n.id)).filter((x): x is string => !!x);
-    if (guarded.length) return [...new Set(guarded)];
+    const guarded = drawn(guardedBy(ix, id).map((n) => n.id));
+    if (guarded.length) return guarded;
   }
-  const around = [...(ix.inc.get(id) ?? []).map((e) => e.from), ...(ix.out.get(id) ?? []).map((e) => e.to)];
-  return [...new Set(around.map((x) => m.drawnAs.get(x)).filter((x): x is string => !!x))];
+  return drawn([...(ix.inc.get(id) ?? []).map((e) => e.from), ...(ix.out.get(id) ?? []).map((e) => e.to)]);
 }
+
+/** What to select for a resource: its tile or group, or those of the components it is seen as. */
+export const drawnFor = (m: CanvasModel, ix: Index, id: string): string[] => [...new Set(seenAs(m, ix, id).map((x) => tileOf(m, x)!))];
 
 /** What stays lit: tiles and lines, and the tiles lit only softly (what an app's components talk to). */
 export type Lighting = { tiles: Set<string>; lines: Set<string>; soft?: Set<string> };
@@ -354,10 +473,10 @@ export function litBy(m: CanvasModel, ix: Index, h: Highlight | null): Lighting 
     return { tiles, lines };
   }
   // A set of components (what needs attention, what is unused): their own tiles, not what they talk to.
-  if ("nodes" in h) return { tiles: new Set(h.nodes.filter((id) => m.drawnAs.has(id)).map((id) => m.drawnAs.get(id)!)), lines: new Set() };
+  if ("nodes" in h) return { tiles: new Set(h.nodes.map((id) => tileOf(m, id)).filter((x): x is string => !!x)), lines: new Set() };
   // What isn't drawn (a key, a secret, a role, a security group) lights what it stands for, and only that.
-  if ("node" in h && !m.drawnAs.has(h.node)) return { tiles: new Set(drawnFor(m, ix, h.node)), lines: new Set() };
-  const ids = "app" in h ? ix.snap.nodes.filter((n) => n.app?.value === h.app).flatMap((n) => drawnFor(m, ix, n.id)) : drawnFor(m, ix, h.node);
+  if ("node" in h && !tileOf(m, h.node)) return { tiles: new Set(drawnFor(m, ix, h.node)), lines: new Set() };
+  const ids = "app" in h ? ix.snap.nodes.filter((n) => n.app?.value === h.app && inEnvOf(ix, n, m.env)).flatMap((n) => drawnFor(m, ix, n.id)) : drawnFor(m, ix, h.node);
   const seed = new Set(ids);
   const tiles = new Set(seed);
   const lines = new Set<string>();
@@ -369,6 +488,12 @@ export function litBy(m: CanvasModel, ix: Index, h: Highlight | null): Lighting 
     }
   // An app's own components are lit fully; what they talk to, softly.
   return "app" in h ? { tiles, lines, soft: new Set([...tiles].filter((t) => !seed.has(t))) } : { tiles, lines };
+}
+
+/** A line in the words its panel is titled with; one that stands for several connections, by its two ends. */
+export function lineSaid(c: Connection, name: (id: string) => string): string {
+  const [one, ...more] = c.said;
+  return one && !more.length ? `${name(one.from)} ${one.verb} ${name(one.to)}` : `${name(c.line.from)} → ${name(c.line.to)}`;
 }
 
 /** The line a connection of the account is drawn on, if it is drawn (a queue's read is its delivery). */
@@ -401,19 +526,39 @@ export function connectionOf(m: CanvasModel, ix: Index, lineId: string): Connect
   return { line, edges, said, flows, onlyAllowedFor: onlyAllowed ? edges[0].from : undefined };
 }
 
-export interface TileSignal {
-  level?: "high" | "medium";
+/** How urgent what a component is flagged for is. */
+export interface Flag {
+  level: "high" | "medium";
+  /** What that is about, in the words of the list. */
+  why: string;
+}
+
+type Flagging = { priority: "high" | "medium" | "low"; title: string; nodes: string[] };
+
+/** What each component is flagged for, as its tile is: the first the list says of it, or of a role, key or secret it uses. */
+export function flagsOf(m: CanvasModel, ix: Index, items: Flagging[]): Map<string, Flag> {
+  const out = new Map<string, Flag>();
+  for (const { priority, title, nodes } of items) {
+    if (priority === "low") continue;
+    for (const id of nodes.flatMap((n) => [n, ...seenAs(m, ix, n)])) if (!out.has(id)) out.set(id, { level: priority, why: title });
+  }
+  return out;
+}
+
+/** The most urgent first. */
+export const urgencyRank = (f: Flag | undefined): number => (f ? (f.level === "high" ? 0 : 1) : 2);
+
+export interface TileSignal extends Partial<Flag> {
   change?: "new" | "changed";
 }
 
 /** What each tile flags: how urgent what it is about is, and whether it is new or changed since the last scan. */
-export function tileSignals(m: CanvasModel, ix: Index, items: { priority: "high" | "medium" | "low"; nodes: string[] }[], changes: Changes | null | undefined): Map<string, TileSignal> {
+export function tileSignals(m: CanvasModel, ix: Index, items: Flagging[], changes: Changes | null | undefined): Map<string, TileSignal> {
   const out = new Map<string, TileSignal>();
   const put = (id: string, s: TileSignal) => {
     for (const d of drawnFor(m, ix, id)) out.set(d, { ...out.get(d), ...s });
   };
-  for (const x of [...items].reverse()) if (x.priority !== "low") x.nodes.forEach((id) => put(id, { level: x.priority as "high" | "medium" }));
-  for (const n of ix.snap.nodes) if (n.health === "alarm") put(n.id, { level: "high" });
+  for (const x of [...items].reverse()) if (x.priority !== "low") x.nodes.forEach((id) => put(id, { level: x.priority as "high" | "medium", why: x.title }));
   for (const r of changes?.rows ?? []) {
     if (!r.id) continue;
     if (r.tag === "new") put(r.id, { change: "new" });
@@ -425,12 +570,56 @@ export function tileSignals(m: CanvasModel, ix: Index, items: { priority: "high"
 /** The flows of the environment shown; flows that run in no particular one always show. */
 export const flowsIn = (flows: Flow[], env: string | null): Flow[] => flows.filter((f) => env === null || f.env === null || f.env === env);
 
-/** What looks unused in the environment shown. */
-export function unusedIn(ix: Index, ins: Insights, env: string | null): Lifecycle[] {
-  return ins.lifecycle.filter((l) => {
-    const n = ix.byId.get(l.node);
-    return !!n && inEnv(n, env);
-  });
+/** What looks unused, in the whole account: an unused resource is on nobody's mind, whatever environment is shown. */
+export const unusedIn = (ix: Index, ins: Insights): Lifecycle[] => ins.lifecycle.filter((l) => ix.byId.has(l.node));
+
+/** What an app's components are called inside its box, without the app's name. Two that would read the same keep their whole names. */
+function shortNames(app: string, nodes: ArchNode[]): Map<string, string> {
+  const wholeNames = new Map<string, Set<string>>();
+  const short = (n: ArchNode) => nameWithin(app, displayName(n));
+  for (const n of nodes) wholeNames.set(short(n), (wholeNames.get(short(n)) ?? new Set()).add(displayName(n)));
+  return new Map(nodes.filter((n) => wholeNames.get(short(n))!.size === 1).map((n) => [n.id, short(n)]));
+}
+
+/** Unused resources of one kind, to read as one: "10 security groups", and why when it is the same for all. */
+export interface UnusedKind {
+  label: string;
+  items: Lifecycle[];
+  reason: string | null;
+}
+
+/** Unused resources by kind: what is billed first, then the most of a kind. */
+export function unusedByKind(ix: Index, items: Lifecycle[]): UnusedKind[] {
+  const kinds = new Map<string, Lifecycle[]>();
+  for (const l of items) {
+    const kind = kindInfo(ix.byId.get(l.node)!).label;
+    kinds.set(kind, [...(kinds.get(kind) ?? []), l]);
+  }
+  const cost = (ls: Lifecycle[]) => ls.reduce((sum, l) => sum + (l.monthly_cost ?? 0), 0);
+  return [...kinds.entries()]
+    .sort(([, a], [, b]) => cost(b) - cost(a) || b.length - a.length)
+    .map(([kind, ls]) => ({ label: ls.length === 1 ? kind : groupLabel(ls.length, kind), items: ls, reason: new Set(ls.map((l) => l.reason)).size === 1 ? ls[0].reason : null }));
+}
+
+/**
+ * What is said over a list of unused resources: why, when they all look unused for the same `reason`,
+ * so no row repeats it, with what to do about it as a `note`. What costs money is headed by that.
+ */
+export function unusedSaid(label: string, items: Lifecycle[]): { heading: string; note: string | null; reason: string | null } {
+  const [reason, ...others] = new Set(items.map((l) => l.reason));
+  if (others.length || items.some((l) => l.monthly_cost !== null)) return { heading: label, note: null, reason: null };
+  const [heading, ...rest] = reason.split(". ");
+  return { heading: heading.replace(/\.$/, ""), note: rest.join(". ") || null, reason };
+}
+
+/** What a group is made of, the most first: "8 DynamoDB tables, 3 S3 buckets". */
+export function madeOf(members: ArchNode[]): string {
+  const kinds = new Map<string, number>();
+  for (const m of members) kinds.set(kindInfo(m).label, (kinds.get(kindInfo(m).label) ?? 0) + 1);
+  return [...kinds.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .map(([kind, n]) => (n === 1 ? `1 ${inSentence(kind)}` : groupLabel(n, kind)))
+    .join(", ");
 }
 
 /** The group a tile id names, if it is one. */
@@ -522,13 +711,54 @@ export function flowErrors(f: Flow, steps: FlowStep[]): FlowErrors {
   };
 }
 
-/** What stops working if `id` fails, of what the diagram draws: the internet is never one. */
-export function breaksOnDiagram(m: CanvasModel, ix: Index, id: string): string[] {
-  return [...blastRadius(ix, id)].filter((x) => m.drawnAs.has(x) && ix.byId.get(x)?.kind.type !== "internet");
+/**
+ * What a component's error lines mostly say, and how many of them do when it isn't all. Lines are
+ * counted against lines: one failure can log several, so its errors are another number.
+ */
+export function mostCommon(n: ArchNode | undefined): { message: string; share: string | null } | null {
+  const logs = n && logErrorsOf(n);
+  const top = logs?.patterns[0];
+  if (!top) return null;
+  return { message: top.message, share: top.count < logs!.total ? `${fmtCount(top.count)} of ${fmtCount(logs!.total)} error lines` : null };
 }
 
-/** The tiles ringed for what breaks: those of what the panel lists, so the count and the rings agree. */
-export const breakingTiles = (m: CanvasModel, ix: Index, id: string) => new Set(breaksOnDiagram(m, ix, id).flatMap((x) => drawnFor(m, ix, x)));
+/** What stops working if `id` fails, of what the diagram draws. */
+export function breaksOnDiagram(m: CanvasModel, ix: Index, id: string): string[] {
+  return dependents(ix, id).sure.filter((x) => m.drawnAs.has(x));
+}
+
+/** What might stop too: IAM lets it use `id`, and nothing shows that it does. */
+export function mightBreak(m: CanvasModel, ix: Index, id: string): string[] {
+  return dependents(ix, id).might.filter((x) => m.drawnAs.has(x));
+}
+
+/**
+ * What a failure of these components (one, and what it breaks) does to each flow: it stops when it
+ * can't go on without one; it goes on in part when they only come later. It might stop when what ties
+ * them to it is only what IAM allows, or when `might`, which might fail with them, is on its way.
+ */
+export function flowsHit(ix: Index, flows: Flow[], failing: string[], might: string[] = []): { stops: Flow[]; mightStop: Flow[]; partly: Flow[] } {
+  const hit = (f: Flow, ids: string[], counts: (s: FlowStep) => boolean) => ids.some((id) => neededBy(ix, f, counts).has(id));
+  const stops = flows.filter((f) => hit(f, failing, (s) => s.evidence !== "permitted"));
+  const mightStop = flows.filter((f) => !stops.includes(f) && hit(f, [...failing, ...might], () => true));
+  return { stops, mightStop, partly: flows.filter((f) => !stops.includes(f) && !mightStop.includes(f) && failing.some((id) => f.nodes.includes(id))) };
+}
+
+/** What a flow can't go on without: what answers its caller, or, when an event starts it and nobody waits, all of it up to the first component that does its work. */
+function neededBy(ix: Index, f: Flow, counts: (s: FlowStep) => boolean): Set<string> {
+  const steps = flowSteps(ix, f);
+  const working = steps.filter((s) => layerOf(ix.byId.get(s.to)!) === "compute").map((s) => s.stage);
+  const last = f.trigger === "event" ? Math.min(...working) : 0;
+  return new Set([f.entry, ...steps.filter((s) => s.stage <= last && counts(s)).map((s) => s.to)]);
+}
+
+const tilesOf = (m: CanvasModel, ix: Index, ids: string[]) => new Set(ids.flatMap((x) => drawnFor(m, ix, x)));
+
+/** The tiles ringed for what breaks: those of what the panel says stops, so the count and the rings agree. */
+export const breakingTiles = (m: CanvasModel, ix: Index, id: string) => tilesOf(m, ix, breaksOnDiagram(m, ix, id));
+
+/** The tiles lit beside them, without a ring: what might stop. */
+export const mightBreakTiles = (m: CanvasModel, ix: Index, id: string) => tilesOf(m, ix, mightBreak(m, ix, id));
 
 /** A component of a flow whose errors are counted with another flow, one whose runs bring most of them. */
 export interface ChargedElsewhere {
@@ -560,6 +790,12 @@ export function chargedElsewhere(f: Flow, flows: Flow[]): ChargedElsewhere[] {
     const oftener = o.runs_24h && f.runs_24h ? o.runs_24h / f.runs_24h : null;
     return [{ node, flow: o.name, count, total, oftener }];
   });
+}
+
+/** Of these tiles, the ones in the AWS Cloud: not the internet, nor a third party. */
+export function inTheCloud(m: CanvasModel, ids: string[]): string[] {
+  const outside = new Set(m.roots.filter((r) => r.kind !== "box").map((r) => r.id));
+  return ids.filter((id) => !outside.has(id));
 }
 
 /** What the diagram frames for a place: a flow's components, an app's, or else the internet and the AWS Cloud. */

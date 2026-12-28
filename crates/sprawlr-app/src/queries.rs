@@ -415,7 +415,7 @@ pub fn flow(s: &Snapshot, q: &str) -> Result<FlowAnswer, Lookup> {
         runs_24h: f.runs_24h,
         errors_24h: f.errors_24h,
         caller_waits_ms: f.sync_latency_ms,
-        slowest: f.slowest.as_ref().map(&name),
+        slowest: f.slowest.as_ref().map(name),
         steps,
         most_frequent_errors: f.top_errors.iter().map(|e| format!("{} × {} in {}", e.count, e.message, name(&e.node))).collect(),
         recommendations: s

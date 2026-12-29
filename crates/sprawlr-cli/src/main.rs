@@ -102,7 +102,7 @@ async fn main() -> anyhow::Result<()> {
             write(&r.snapshot, &out)
         }
         Cmd::Docs { snapshot, out } => {
-            let snap = sprawlr_fs::read_snapshot(Path::new(&snapshot))?;
+            let snap = stored(&snapshot)?;
             let files = sprawlr_docs::render(&snap);
             std::fs::create_dir_all(&out)?;
             let n = sprawlr_fs::write_docs(Path::new(&out), &files)?;
@@ -110,7 +110,7 @@ async fn main() -> anyhow::Result<()> {
             Ok(())
         }
         Cmd::Changes { before, after, json } => {
-            let (b, a) = (sprawlr_fs::read_snapshot(Path::new(&before))?, sprawlr_fs::read_snapshot(Path::new(&after))?);
+            let (b, a) = (stored(&before)?, stored(&after)?);
             let Some(c) = sprawlr_domain::changes::compare(&b, &a) else {
                 anyhow::bail!("these snapshots are of different accounts");
             };
@@ -125,7 +125,7 @@ async fn main() -> anyhow::Result<()> {
             Ok(())
         }
         Cmd::Export { snapshot, app, out, profile, demo } => {
-            let snap = sprawlr_fs::read_snapshot(Path::new(&snapshot))?;
+            let snap = stored(&snapshot)?;
             let scope = app.map(Scope::App).unwrap_or(Scope::Account);
             let date = chrono::Utc::now().format("%Y-%m-%d").to_string();
             let e = if demo {
@@ -167,6 +167,11 @@ async fn main() -> anyhow::Result<()> {
     }
 }
 
+/// A scan kept in a file, as this version reads it: the app shows it the same way.
+fn stored(path: &str) -> anyhow::Result<Snapshot> {
+    Ok(sprawlr_app::reread(&sprawlr_fs::read_snapshot(Path::new(path))?))
+}
+
 fn report(r: &ScanResult) {
     let mut g = ArchGraph::from_snapshot(&r.snapshot);
     let inf = infer(&mut g);
@@ -198,4 +203,24 @@ fn write(snapshot: &Snapshot, out: &str) -> anyhow::Result<()> {
     std::fs::write(out, serde_json::to_string_pretty(snapshot)?)?;
     println!("snapshot written to {out}");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_scan_in_a_file_is_read_with_the_rules_of_this_version() {
+        let mut old = sprawlr_app::demo::snapshot();
+        let right = old.findings.len();
+        // What an earlier version concluded, and this one no longer does.
+        let mut wrong = old.findings[0].clone();
+        wrong.detail = "Remove a permission it needs.".into();
+        old.findings.push(wrong);
+        let path = std::env::temp_dir().join(format!("sprawlr-cli-{}.json", std::process::id()));
+        std::fs::write(&path, serde_json::to_string(&old).unwrap()).unwrap();
+        let read = stored(path.to_str().unwrap()).map(|s| s.findings.len());
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(read.unwrap(), right);
+    }
 }

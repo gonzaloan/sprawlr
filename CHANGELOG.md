@@ -38,6 +38,7 @@ One diagram for the whole account, code from it, and a way to design a service. 
 - A component's errors in logs come right under what to act on. A flow says how many of the error lines its most common message is, and which setting changed there since the last scan.
 - "Show what breaks" also names what goes on working with nothing more to do, such as the function behind a queue nobody fills any more.
 - A resource being shared by several flows is no longer an item of its own: it asked nothing of you. Its panel names the flows, and a database in a single availability zone is still said.
+- A permission is no longer called unused on a table, a bucket or a queue that the component's variables or traces name: they say which one it uses, not whether it reads or writes there, and removing it could break it. When that resource is in another environment, the finding says the component is pointed there. The app's last scan, and those the CLI and the MCP server read, are corrected without scanning again.
 - "Resolved" is no longer said of errors that sprawlr now traces further in.
 - Every place can be reached from the keyboard, and the web demo fits a phone.
 - Probably not needed has its own place in the menu and covers the whole account. It is grouped by kind and says which app each resource belongs to.

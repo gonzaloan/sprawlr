@@ -225,6 +225,21 @@ fn deprecated_runtime(n: &Node, taken_at: DateTime<Utc>, unused: bool) -> Option
         .then(|| format!("{runtime} stopped getting security patches on {}. {todo} {target}.", day.format("%B %-d, %Y")))
 }
 
+/// What each component's variables or traces name, and how that is said. They say which table, bucket
+/// or queue it uses and never whether it reads or writes there, so no permission on one is called unused.
+fn named_somewhere(g: &ArchGraph) -> std::collections::BTreeMap<(&NodeId, &NodeId), &'static str> {
+    let mut out = std::collections::BTreeMap::new();
+    for (from, to, e) in g.edges() {
+        let read_from = |is_it: fn(&str) -> bool| e.evidence.iter().any(|v| is_it(&v.source));
+        if read_from(|source| source.starts_with("env:")) {
+            out.insert((&from.id, &to.id), "its configuration names it");
+        } else if read_from(|source| source == "xray") {
+            out.entry((&from.id, &to.id)).or_insert("it was seen calling it");
+        }
+    }
+    out
+}
+
 /// Everything the tool flags for review, most severe first, as of `taken_at` (when the account was read).
 pub fn findings(g: &ArchGraph, taken_at: DateTime<Utc>) -> Vec<Finding> {
     let mut out = Vec::new();
@@ -320,6 +335,7 @@ pub fn findings(g: &ArchGraph, taken_at: DateTime<Utc>) -> Vec<Finding> {
     // only through IAM, the permissions are the best map we have.
     let confirmed: std::collections::BTreeSet<&NodeId> =
         g.edges().filter(|(_, _, e)| e.kind.is_runtime_dependency() && !e.is_permission_only()).map(|(f, _, _)| &f.id).collect();
+    let named = named_somewhere(g);
     let mut extra: std::collections::BTreeMap<&NodeId, Vec<(&str, String)>> = std::collections::BTreeMap::new();
 
     for (from, to, e) in g.edges() {
@@ -329,6 +345,7 @@ pub fn findings(g: &ArchGraph, taken_at: DateTime<Utc>) -> Vec<Finding> {
         let (fe, te) = (env_of(from), env_of(to));
         let cross = matches!((&fe, &te), (Some(a), Some(b)) if a != b);
         let target = display_name(to);
+        let names_it = named.get(&(&from.id, &to.id));
         if cross {
             push(
                 from,
@@ -336,13 +353,17 @@ pub fn findings(g: &ArchGraph, taken_at: DateTime<Utc>) -> Vec<Finding> {
                 Severity::High,
                 "Can access another environment",
                 format!(
-                    "IAM allows it to {} {target} ({} → {}), but nothing in its configuration does. Remove that permission from its role.",
+                    "IAM allows it to {} {target} ({} → {}), {}",
                     verb_base(e.kind),
                     fe.unwrap(),
-                    te.unwrap()
+                    te.unwrap(),
+                    match names_it {
+                        Some(how) => format!("and {how}. Point it at its own environment, or remove that permission from its role."),
+                        None => "but nothing in its configuration does. Remove that permission from its role.".into(),
+                    }
                 ),
             );
-        } else if confirmed.contains(&from.id) {
+        } else if confirmed.contains(&from.id) && names_it.is_none() {
             extra.entry(&from.id).or_default().push((verb_base(e.kind), target));
         }
     }
@@ -531,6 +552,7 @@ mod tests {
     use super::*;
     use crate::fixtures::demo_graph;
     use crate::infer::infer;
+    use crate::{Evidence, EvidenceKind};
 
     fn named(name: &str) -> Node {
         let mut n = Node::new("x", NodeKind::LambdaFunction, name);
@@ -689,6 +711,80 @@ mod tests {
         infer(&mut g);
         let cross = findings(&g, scanned_on("2026-11-24")).into_iter().find(|f| f.rule == "cross_env_access").expect("the demo has one");
         assert!(cross.detail.ends_with(" Remove that permission from its role."), "{}", cross.detail);
+    }
+
+    /// `sync`, in dev, with what is known of how it uses each resource.
+    fn sync_that(knows: &[(&str, NodeKind, Environment, EdgeKind, EvidenceKind, &str)]) -> ArchGraph {
+        let mut g = ArchGraph::default();
+        let mut add = |id: &str, kind: NodeKind, env: &Environment| {
+            let mut n = Node::new(id, kind, id);
+            n.env = Some(crate::Inferred { value: env.clone(), method: crate::InferenceMethod::Tag, confidence: 1.0 });
+            g.upsert_node(n);
+        };
+        add("sync", NodeKind::LambdaFunction, &Environment::Dev);
+        for (to, kind, env, ..) in knows {
+            add(to, kind.clone(), env);
+        }
+        for (to, _, _, verb, kind, source) in knows {
+            let ev = Evidence { kind: *kind, source: (*source).into(), detail: None, seen_at: scanned_on("2026-11-24") };
+            g.add_evidence(&"sync".into(), &(*to).into(), *verb, ev);
+        }
+        g
+    }
+
+    fn said(g: &ArchGraph, rule: &str) -> Vec<String> {
+        findings(g, scanned_on("2026-11-24")).into_iter().filter(|f| f.rule == rule).map(|f| f.detail).collect()
+    }
+
+    #[test]
+    fn a_permission_on_what_the_configuration_or_a_trace_names_is_not_called_unused() {
+        use {EdgeKind::*, EvidenceKind::*, NodeKind::*};
+        for (kind, source) in [(Declared, "env:ORDERS_TABLE"), (Observed, "xray")] {
+            // Naming a table doesn't say it is only read: sprawlr's guess is no reason to remove the write.
+            let g = sync_that(&[
+                ("orders", DynamoTable, Environment::Dev, Reads, kind, source),
+                ("orders", DynamoTable, Environment::Dev, Writes, Permitted, "iam:role/sync"),
+                ("audit", DynamoTable, Environment::Dev, Writes, Permitted, "iam:role/sync"),
+            ]);
+            let unused = said(&g, "unused_permission");
+            assert_eq!(unused.len(), 1, "{unused:?}");
+            assert!(unused[0].contains("write to audit, but nothing") && !unused[0].contains("orders"), "{unused:?}");
+        }
+    }
+
+    #[test]
+    fn sending_to_the_queue_that_only_feeds_it_is_still_not_seen_in_use() {
+        use {EdgeKind::*, EvidenceKind::*};
+        // An event source says how the queue is used, so a permission to send to it as well is one nothing explains.
+        let g = sync_that(&[
+            ("jobs", NodeKind::SqsQueue, Environment::Dev, Reads, Declared, "lambda:event_source_mapping"),
+            ("jobs", NodeKind::SqsQueue, Environment::Dev, Publishes, Permitted, "iam:role/sync"),
+        ]);
+        assert_eq!(said(&g, "unused_permission").len(), 1);
+    }
+
+    #[test]
+    fn access_to_another_environment_says_when_the_component_is_pointed_there() {
+        use {EdgeKind::*, EvidenceKind::*, NodeKind::*};
+        let cross = |kind: NodeKind, guess: EdgeKind, evidence: EvidenceKind, source: &str, may: EdgeKind| {
+            let g = sync_that(&[
+                ("orders", kind.clone(), Environment::Prod, guess, evidence, source),
+                ("orders", kind, Environment::Prod, may, Permitted, "iam:role/sync"),
+            ]);
+            said(&g, "cross_env_access")
+        };
+        assert_eq!(
+            cross(DynamoTable, Reads, Declared, "env:ORDERS_TABLE", Writes),
+            ["IAM allows it to write to orders (dev → prod), and its configuration names it. Point it at its own environment, or remove that permission from its role."]
+        );
+        assert_eq!(
+            cross(SqsQueue, Publishes, Declared, "env:QUEUE_URL", Reads),
+            ["IAM allows it to read orders (dev → prod), and its configuration names it. Point it at its own environment, or remove that permission from its role."]
+        );
+        assert_eq!(
+            cross(DynamoTable, Reads, Observed, "xray", Writes),
+            ["IAM allows it to write to orders (dev → prod), and it was seen calling it. Point it at its own environment, or remove that permission from its role."]
+        );
     }
 
     #[test]

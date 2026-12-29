@@ -74,7 +74,7 @@ Defined in `crates/sprawlr-app/src/ports.rs`.
 - `scan_account`: discover, then add IAM reach (`domain::iam`). Read health and error logs if asked. Infer apps and environments, analyse, and save.
 - `refresh_health`: same, from a snapshot, without rediscovering the structure. `RefreshOptions` says whether error logs are read again.
 - `read_component_errors`: the error lines of one component of the stored scan, asked for from its panel. Nothing else is read, and the scan keeps its date.
-- `reread`: a stored scan as this version reads it. Apps, flows and findings are worked out again from what was read then, without calling AWS. The desktop app opens the last scan this way.
+- `reread`: a stored scan as this version reads it. Apps, flows and findings are worked out again from what was read then, without calling AWS. The desktop app opens the last scan this way, and so do the CLI and the MCP server.
 - A scan and a refresh tell what changed against the previous full scan in the store (for a refresh, the scan before the one it refreshes), read with the same rules, and keep full scans in the history.
 - `export_code` (`export.rs`): picks the resources of the account or an app, reads their configuration through `ConfigSource`, and has `sprawlr-iac` plan and write Terraform (awscc provider), CloudFormation and a README. Values that could be secrets become inputs. Drivers add the documentation and write the folder.
 - `design_code` (`export.rs`): checks a drawn design (`sprawlr_iac::design::check`) and has `sprawlr-iac` plan and write the code it implies. No port: nothing exists yet to read. Drivers write the folder (`sprawlr design`, the Tauri commands `design_code` and `save_design_code`).

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import demo from "../demo/demo-snapshot.json";
-import { alreadyTold, foldRepeats, foldsGoodToKnow, type AttentionItem, actNow, actNowText, attentionOf, insightsOn, namedLine, subjectOf, attentionTone, buildIndex, byUrgency, findingSaid, flowItems, flowMarks, insightsOf, limitUrgency, notToldByFlow, overTitle, saysUnused, type Finding, type Snapshot } from ".";
+import { alreadyTold, foldRepeats, foldsGoodToKnow, type AttentionItem, actNow, actNowText, attentionOf, insightsOn, namedLine, subjectOf, attentionTone, buildIndex, byUrgency, findingSaid, flowItems, flowMarks, insightsOf, limitUrgency, listSays, notToldByFlow, overTitle, saysUnused, type Finding, type Snapshot } from ".";
 
 const snap = demo as unknown as Snapshot;
 const ix = buildIndex(snap);
@@ -128,6 +128,32 @@ describe("what needs attention", () => {
     expect(saysUnused(of("full_access_role"))).toBe(true);
     // It says to delete it, not why it looks unused.
     expect(saysUnused(of("deprecated_runtime"))).toBe(false);
+  });
+});
+
+describe("what the list says under a title", () => {
+  const item = (more: Partial<AttentionItem>) => ({ priority: "high", detail: "7 errors a day. Most common: pool exhausted.", action: null, ...more }) as AttentionItem;
+
+  it("is what to do, when something to act on now knows it; its panel says why", () => {
+    expect(listSays(item({ action: "Check its connection pool." }))).toBe("Check its connection pool.");
+  });
+
+  it("is why, when nobody knows what to do yet or the reason already says it", () => {
+    expect(listSays(item({}))).toBe("7 errors a day. Most common: pool exhausted.");
+    expect(listSays(item({ detail: "" }))).toBeNull();
+  });
+
+  it("is nothing for what can wait: its title is enough to pick it", () => {
+    expect(listSays(item({ priority: "medium", action: "Add a queue." }))).toBeNull();
+    expect(listSays(item({ priority: "low" }))).toBeNull();
+  });
+
+  it("tells the demo's most urgent errors what to check, in one sentence", () => {
+    const urgent = attentionOf(ix, ins, snap.findings ?? [], { env: "prod", app: null }).items.filter((x) => x.priority === "high");
+    expect(urgent.slice(0, 2).map(listSays)).toEqual([
+      "Check the size of its connection pool, that every connection is released, and how many the database accepts.",
+      "Check whether what it calls answers in time, and retry a slow answer instead of failing.",
+    ]);
   });
 });
 

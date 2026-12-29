@@ -1,5 +1,5 @@
 import { Fragment, type FocusEvent } from "react";
-import { foldRepeats, foldsGoodToKnow, newSaid, overTitle, sinceLabel, timeAgo, URGENCY, type Attention, type AttentionItem, type Changes, type Index, type Priority } from "../../domain";
+import { foldRepeats, foldsGoodToKnow, listSays, newSaid, overTitle, sinceLabel, timeAgo, URGENCY, type Attention, type AttentionItem, type Changes, type Index, type Priority } from "../../domain";
 import { CloseButton } from "../../ui/CloseButton";
 import { Changed } from "../changes/Changed";
 import { ChangesCard } from "../changes/ChangesCard";
@@ -41,8 +41,7 @@ export function Briefing({ ix, attention, scope, measured, changes, onNode, onFl
         {overTitle(x) && <span className="insight__about">{overTitle(x)}</span>}
         {x.fresh && changes && <span className="changes__tag changes__tag--new">{newSaid(changes)}</span>}
         <strong>{x.title}</strong>
-        {/* What to act on now says why; the rest is a title to pick from, and its panel says the rest. */}
-        {x.priority === "high" && x.detail && <span className="insight__detail">{x.detail}</span>}
+        {listSays(x) && <span className="insight__detail">{listSays(x)}</span>}
         {changes && <Changed rows={x.changed} since={changes} />}
       </button>
     </li>

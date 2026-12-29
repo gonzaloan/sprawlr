@@ -32,6 +32,12 @@ export interface AttentionItem {
 /** What goes over an item's title: what it is about, unless the title already names it. */
 export const overTitle = (x: AttentionItem): string | null => (x.title.includes(x.about) ? null : x.about);
 
+/**
+ * What goes under an item's title in the list. To act on now: what to do, or why when nothing says
+ * what to do (a finding's reason says both); its panel says the rest. What can wait is a title to pick from.
+ */
+export const listSays = (x: AttentionItem): string | null => (x.priority === "high" ? x.action || x.detail || null : null);
+
 export interface Attention {
   items: AttentionItem[];
 }

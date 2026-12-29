@@ -22,6 +22,7 @@ One diagram for the whole account, code from it, and a way to design a service. 
 ### Better
 
 - The first thing to act on now is one line over the diagram. The rest is one click away.
+- What needs attention says what to do about each thing to act on now, in a sentence. Opening it says why.
 - Opening something lights it and what it talks to, and never rearranges the diagram. Escape, Back and Forward return to where you were, and in the web demo every place has a URL.
 - Closing what you found or followed into another environment goes back to what you were looking at, in the environment you were in. Going back to a panel lands where you left it: the same scroll, the same folds. Escape, the named way back and the browser's Back always agree.
 - An error that starts somewhere says what to check first when its message names a usual cause (a connection pool, a timeout, a missing permission), what share of the traffic it is, whether it is new since the last scan, whether it all came in the hours before the scan, and which setting changed on what it is about.

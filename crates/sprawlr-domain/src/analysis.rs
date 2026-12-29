@@ -22,26 +22,57 @@ pub struct Finding {
     pub detail: String,
 }
 
-const STACK_TAG: &str = "aws:cloudformation:stack-name";
-
-/// `BillingStack-prod-InvoiceProcessor9F3A21-XK2` → `InvoiceProcessor`. Mirrors `displayName` in the app.
-pub fn display_name(n: &Node) -> String {
-    let Some(stack) = n.tags.get(STACK_TAG) else { return n.name.clone() };
-    let prefix = format!("{}-", stack.to_ascii_lowercase());
-    if !n.name.to_ascii_lowercase().starts_with(&prefix) {
-        return n.name.clone();
-    }
-    let rest = &n.name[prefix.len()..];
-    let shown = strip_generated(rest);
-    if shown.is_empty() {
-        n.name.clone()
-    } else {
-        shown.to_string()
+impl Finding {
+    /// What tells it apart from every other: its rule and its resource, and for a metric, which one
+    /// (its title). Titles carry no counts, so it stays the same from one read to the next.
+    pub fn key(&self) -> String {
+        let of = format!("{}:{}", self.rule, self.node.0);
+        if self.rule == "metric_alert" {
+            format!("{of}:{}", self.title)
+        } else {
+            of
+        }
     }
 }
 
-/// Removes a CloudFormation-generated suffix: a hash starting with a digit, optionally `-XYZ`.
+const STACK_TAG: &str = "aws:cloudformation:stack-name";
+
+/// `BillingStack-prod-InvoiceProcessor9F3A21-XK2` → `InvoiceProcessor`, and `orders-logs-<account>` →
+/// `orders-logs`. Mirrors `displayName` in the app.
+pub fn display_name(n: &Node) -> String {
+    let name = without_account(n);
+    let Some(stack) = n.tags.get(STACK_TAG) else { return name };
+    let prefix = format!("{}-", stack.to_ascii_lowercase());
+    if !name.to_ascii_lowercase().starts_with(&prefix) {
+        return name;
+    }
+    match strip_generated(&name[prefix.len()..]) {
+        "" => name,
+        shown => shown.to_string(),
+    }
+}
+
+/// Names that must be unique in all of AWS (buckets) carry the account's number, which says nothing here.
+fn without_account(n: &Node) -> String {
+    let shown = n.account.as_ref().map(|a| n.name.replacen(&format!("-{a}"), "", 1)).unwrap_or_default();
+    if shown.is_empty() {
+        n.name.clone()
+    } else {
+        shown
+    }
+}
+
+/// The random end CloudFormation gives a name: `CreateOrder-hB2mVfiVSZ1D`.
+fn is_random(tail: &str) -> bool {
+    (12..=13).contains(&tail.len())
+        && tail.chars().all(|c| c.is_ascii_alphanumeric())
+        && tail.chars().any(|c| c.is_ascii_digit())
+        && tail.chars().any(|c| c.is_ascii_uppercase())
+}
+
+/// Removes what CloudFormation and the CDK generate: a random end, a hash starting with a digit, optionally `-XYZ`.
 fn strip_generated(rest: &str) -> &str {
+    let rest = rest.rsplit_once('-').filter(|(a, b)| !a.is_empty() && is_random(b)).map_or(rest, |(a, _)| a);
     let without_tail = rest
         .rsplit_once('-')
         .filter(|(a, b)| !a.is_empty() && !b.is_empty() && b.chars().all(|c| c.is_ascii_alphanumeric()))
@@ -55,7 +86,7 @@ fn strip_generated(rest: &str) -> &str {
             let upper = tail.chars().all(|c| c.is_ascii_digit() || c.is_ascii_uppercase());
             let lower = tail.chars().all(|c| c.is_ascii_digit() || c.is_ascii_lowercase());
             if tail.len() >= 6 && (upper || lower) {
-                return &core[..i];
+                return core[..i].trim_end_matches('-');
             }
         }
     }
@@ -184,12 +215,29 @@ const DEPRECATED_RUNTIMES: &[(&str, &str, &str)] = &[
 
 /// The finding for a Lambda function whose runtime AWS had stopped patching by `taken_at`: judged
 /// on the day of the scan, so the same snapshot says the same thing whenever it is read.
-fn deprecated_runtime(n: &Node, taken_at: DateTime<Utc>) -> Option<String> {
+/// One that looks unused is to delete rather than to move.
+fn deprecated_runtime(n: &Node, taken_at: DateTime<Utc>, unused: bool) -> Option<String> {
     let runtime = attr(n, "runtime")?.as_str()?;
     let (_, day, target) = DEPRECATED_RUNTIMES.iter().find(|(r, _, _)| *r == runtime)?;
     let day = NaiveDate::parse_from_str(day, "%Y-%m-%d").ok()?;
+    let todo = if unused { "It looks unused: delete it, or move it to" } else { "Move it to" };
     (taken_at.date_naive() >= day)
-        .then(|| format!("{runtime} stopped getting security patches on {}. Move it to {target}.", day.format("%B %-d, %Y")))
+        .then(|| format!("{runtime} stopped getting security patches on {}. {todo} {target}.", day.format("%B %-d, %Y")))
+}
+
+/// What each component's variables or traces name, and how that is said. They say which table, bucket
+/// or queue it uses and never whether it reads or writes there, so no permission on one is called unused.
+fn named_somewhere(g: &ArchGraph) -> std::collections::BTreeMap<(&NodeId, &NodeId), &'static str> {
+    let mut out = std::collections::BTreeMap::new();
+    for (from, to, e) in g.edges() {
+        let read_from = |is_it: fn(&str) -> bool| e.evidence.iter().any(|v| is_it(&v.source));
+        if read_from(|source| source.starts_with("env:")) {
+            out.insert((&from.id, &to.id), "its configuration names it");
+        } else if read_from(|source| source == "xray") {
+            out.entry((&from.id, &to.id)).or_insert("it was seen calling it");
+        }
+    }
+    out
 }
 
 /// Everything the tool flags for review, most severe first, as of `taken_at` (when the account was read).
@@ -198,6 +246,7 @@ pub fn findings(g: &ArchGraph, taken_at: DateTime<Utc>) -> Vec<Finding> {
     let mut push = |n: &Node, rule: &str, severity: Severity, title: &str, detail: String| {
         out.push(Finding { node: n.id.clone(), rule: rule.into(), severity, title: title.into(), detail })
     };
+    let unused: std::collections::BTreeSet<NodeId> = crate::insights::lifecycle(g).into_iter().map(|l| l.node).collect();
 
     for n in g.nodes() {
         if let Some(keys) = attr(n, "env_plaintext_secret_keys").and_then(|v| v.as_array()).filter(|a| !a.is_empty()) {
@@ -211,7 +260,10 @@ pub fn findings(g: &ArchGraph, taken_at: DateTime<Utc>) -> Vec<Finding> {
             );
         }
         if n.health == Health::Alarm {
-            push(n, "alarm", Severity::High, "Alarm firing", "A CloudWatch alarm on this resource is in ALARM state.".into());
+            // In an environment known not to be production, nobody is woken up for it.
+            let spare = n.env.as_ref().is_some_and(|e| matches!(e.value, Environment::Dev | Environment::Test | Environment::Staging));
+            let severity = if spare { Severity::Medium } else { Severity::High };
+            push(n, "alarm", severity, "Alarm firing", "A CloudWatch alarm on this resource is in ALARM state.".into());
         }
         if attr(n, "multi_az") == Some(&serde_json::Value::Bool(false)) && env_of(n).as_deref() == Some("prod") {
             push(n, "single_az", Severity::Medium, "Single availability zone", "A zone outage takes this database down.".into());
@@ -265,7 +317,7 @@ pub fn findings(g: &ArchGraph, taken_at: DateTime<Utc>) -> Vec<Finding> {
             );
         }
         if n.kind == NodeKind::LambdaFunction {
-            if let Some(detail) = deprecated_runtime(n, taken_at) {
+            if let Some(detail) = deprecated_runtime(n, taken_at, unused.contains(&n.id)) {
                 push(n, "deprecated_runtime", Severity::Medium, "Runtime no longer supported", detail);
             }
         }
@@ -283,7 +335,8 @@ pub fn findings(g: &ArchGraph, taken_at: DateTime<Utc>) -> Vec<Finding> {
     // only through IAM, the permissions are the best map we have.
     let confirmed: std::collections::BTreeSet<&NodeId> =
         g.edges().filter(|(_, _, e)| e.kind.is_runtime_dependency() && !e.is_permission_only()).map(|(f, _, _)| &f.id).collect();
-    let mut extra: std::collections::BTreeMap<&NodeId, Vec<String>> = std::collections::BTreeMap::new();
+    let named = named_somewhere(g);
+    let mut extra: std::collections::BTreeMap<&NodeId, Vec<(&str, String)>> = std::collections::BTreeMap::new();
 
     for (from, to, e) in g.edges() {
         if e.kind == EdgeKind::NetworkReachable || e.kind == EdgeKind::AssumesRole || !e.is_permission_only() {
@@ -292,6 +345,7 @@ pub fn findings(g: &ArchGraph, taken_at: DateTime<Utc>) -> Vec<Finding> {
         let (fe, te) = (env_of(from), env_of(to));
         let cross = matches!((&fe, &te), (Some(a), Some(b)) if a != b);
         let target = display_name(to);
+        let names_it = named.get(&(&from.id, &to.id));
         if cross {
             push(
                 from,
@@ -299,28 +353,30 @@ pub fn findings(g: &ArchGraph, taken_at: DateTime<Utc>) -> Vec<Finding> {
                 Severity::High,
                 "Can access another environment",
                 format!(
-                    "IAM allows it to {} {target} ({} → {}), but nothing in its configuration does.",
+                    "IAM allows it to {} {target} ({} → {}), {}",
                     verb_base(e.kind),
                     fe.unwrap(),
-                    te.unwrap()
+                    te.unwrap(),
+                    match names_it {
+                        Some(how) => format!("and {how}. Point it at its own environment, or remove that permission from its role."),
+                        None => "but nothing in its configuration does. Remove that permission from its role.".into(),
+                    }
                 ),
             );
-        } else if confirmed.contains(&from.id) {
-            extra.entry(&from.id).or_default().push(format!("{} {target}", verb_base(e.kind)));
+        } else if confirmed.contains(&from.id) && names_it.is_none() {
+            extra.entry(&from.id).or_default().push((verb_base(e.kind), target));
         }
     }
     for (id, list) in extra {
         let Some(n) = g.node(id) else { continue };
-        let shown: Vec<&String> = list.iter().take(4).collect();
-        let more = if list.len() > 4 { format!(" and {} more", list.len() - 4) } else { String::new() };
         push(
             n,
             "unused_permission",
             Severity::Low,
             if list.len() == 1 { "Permission not seen in use" } else { "Permissions not seen in use" },
             format!(
-                "IAM allows it to {}{more}, but nothing in its configuration or traffic does. Remove what it does not need.",
-                shown.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")
+                "IAM allows it to {}, but nothing in its configuration or traffic does. Remove what it does not need.",
+                said_by_verb(&list)
             ),
         );
     }
@@ -350,9 +406,8 @@ pub fn findings(g: &ArchGraph, taken_at: DateTime<Utc>) -> Vec<Finding> {
                 other => other,
             };
             let verbs = match access.as_slice() {
-                [one] => one.clone(),
-                [init @ .., last] => format!("{} and {last}", init.join(", ")),
-                [] => "access".into(),
+                [] => "access".to_string(),
+                some => in_words(&some.iter().map(String::as_str).collect::<Vec<_>>()),
             };
             push(
                 n,
@@ -363,7 +418,7 @@ pub fn findings(g: &ArchGraph, taken_at: DateTime<Utc>) -> Vec<Finding> {
             );
         }
     }
-    // A role that may do anything: whoever can take it on owns the account. Unused, it is a door
+    // A role that may do anything: whoever can assume it owns the account. Unused, it is a door
     // left open, not a saving.
     for n in g.nodes().filter(|n| n.kind == NodeKind::IamRole) {
         let everything = attr(n, "access").and_then(|v| v.as_array()).into_iter().flatten().any(|a| {
@@ -391,7 +446,7 @@ pub fn findings(g: &ArchGraph, taken_at: DateTime<Utc>) -> Vec<Finding> {
             format!(
                 "{} lets it do anything in the account{}{}. Delete it if nothing needs it; otherwise limit it to what its job does.",
                 if policies.is_empty() { "Its policy".to_string() } else { policies.join(", ") },
-                if who.is_empty() { String::new() } else { format!(", and {} can take it on", who.join(" and ")) },
+                if who.is_empty() { String::new() } else { format!(", and {} can assume it", who.join(" and ")) },
                 unused.map(|d| format!("; nothing has used it in {d:.0} days")).unwrap_or_default()
             ),
         );
@@ -425,10 +480,10 @@ pub fn env_differences(g: &ArchGraph, app: &str) -> Vec<String> {
         // Name it after the prod variant when there is one (`checkout-orders-db`, not `…-dev`).
         let any = per_env.get("prod").copied().unwrap_or_else(|| per_env.values().next().unwrap());
         let name = display_name(any);
-        let missing: Vec<&String> = envs.iter().filter(|e| !per_env.contains_key(*e)).collect();
+        let missing: Vec<&str> = envs.iter().filter(|e| !per_env.contains_key(*e)).map(String::as_str).collect();
         if !missing.is_empty() {
-            let present: Vec<&String> = per_env.keys().collect();
-            out.push(format!("{name} ({}) exists in {} but not in {}.", kind_label(&any.kind), join(&present), join(&missing)));
+            let present: Vec<&str> = per_env.keys().map(String::as_str).collect();
+            out.push(format!("{name} ({}) exists in {} but not in {}.", kind_label(&any.kind), in_words(&present), in_words(&missing)));
             continue;
         }
         for attr_key in ["multi_az", "desired", "encrypted", "instances", "memory_mb", "images", "runtime"] {
@@ -454,13 +509,41 @@ pub fn env_differences(g: &ArchGraph, app: &str) -> Vec<String> {
     out
 }
 
-fn join(items: &[&String]) -> String {
-    match items.len() {
-        0 => String::new(),
-        1 => items[0].clone(),
-        _ => {
-            format!("{} and {}", items[..items.len() - 1].iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", "), items[items.len() - 1])
+/// "write to a, b and c, and read x": what one may do, each verb once and each set of things once
+/// ("read and write to a and b"), naming at most four of them.
+fn said_by_verb(list: &[(&str, String)]) -> String {
+    const NAMED: usize = 4;
+    let mut verbs: Vec<(&str, Vec<&str>)> = Vec::new();
+    for (verb, target) in list {
+        match verbs.iter_mut().find(|(v, _)| v == verb) {
+            Some((_, targets)) => targets.push(target),
+            None => verbs.push((verb, vec![target])),
         }
+    }
+    let mut groups: Vec<(Vec<&str>, Vec<&str>)> = Vec::new();
+    for (verb, targets) in verbs {
+        match groups.iter_mut().find(|(_, same)| *same == targets) {
+            Some((said, _)) => said.push(verb),
+            None => groups.push((vec![verb], targets)),
+        }
+    }
+    let said: Vec<String> = groups
+        .into_iter()
+        .map(|(verbs, targets)| {
+            let more = format!("{} more", targets.len().saturating_sub(NAMED));
+            let named = targets.iter().copied().take(NAMED).chain((targets.len() > NAMED).then_some(more.as_str())).collect::<Vec<_>>();
+            format!("{} {}", in_words(&verbs), in_words(&named))
+        })
+        .collect();
+    said.join(", and ")
+}
+
+/// "a, b and c".
+pub(crate) fn in_words(items: &[&str]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => one.to_string(),
+        [init @ .., last] => format!("{} and {last}", init.join(", ")),
     }
 }
 
@@ -469,11 +552,26 @@ mod tests {
     use super::*;
     use crate::fixtures::demo_graph;
     use crate::infer::infer;
+    use crate::{Evidence, EvidenceKind};
 
     fn named(name: &str) -> Node {
         let mut n = Node::new("x", NodeKind::LambdaFunction, name);
         n.tags.insert(STACK_TAG.into(), "BillingStack-prod".into());
         n
+    }
+
+    #[test]
+    fn two_metrics_of_one_resource_are_two_findings() {
+        let mut g = crate::ArchGraph::default();
+        let mut n = named("BillingStack-prod-InvoiceProcessor9F3A21-XK2");
+        let metric = |label: &str| serde_json::json!({ "label": label, "alert": "12 today" });
+        n.attrs = serde_json::json!({ "metrics": [metric("Errors"), metric("Throttles")] });
+        g.upsert_node(n);
+        let s = g.snapshot();
+        let keys: std::collections::BTreeSet<String> = s.findings.iter().map(Finding::key).collect();
+        assert_eq!(keys.len(), 2, "{keys:?}");
+        let items: std::collections::BTreeSet<String> = s.status.unwrap().items.into_iter().map(|i| i.key).collect();
+        assert!(keys.is_subset(&items), "{items:?}");
     }
 
     #[test]
@@ -483,11 +581,21 @@ mod tests {
         assert_eq!(display_name(&named("billingstack-prod-invoicepdfs3c2b1a-9zz")), "invoicepdfs");
         assert_eq!(display_name(&named("BillingStack-prod-MonthlyClose")), "MonthlyClose");
         assert_eq!(display_name(&named("unrelated-name")), "unrelated-name");
+        // CloudFormation's own random end, without the CDK's hash.
+        assert_eq!(display_name(&named("BillingStack-prod-CreateOrder-hB2mVfiVSZ1D")), "CreateOrder");
+        assert_eq!(display_name(&named("BillingStack-prod-notifications")), "notifications");
+        assert_eq!(display_name(&named("billingstack-prod-logs-3c2b1a-9zz")), "logs");
+        // The account number a bucket carries to be unique, with or without a stack.
+        let mut bucket = named("billingstack-prod-site-111122223333");
+        bucket.account = Some("111122223333".into());
+        assert_eq!(display_name(&bucket), "site");
+        bucket.name = "orders-logs-111122223333".into();
+        assert_eq!(display_name(&bucket), "orders-logs");
     }
 
     #[test]
     fn a_role_that_may_do_anything_is_a_risk_to_act_on_even_unused() {
-        // ci-deploy-2023 has AdministratorAccess, GitHub Actions can take it on, and nothing has
+        // ci-deploy-2023 has AdministratorAccess, GitHub Actions can assume it, and nothing has
         // used it in 410 days: a door left open, not a saving.
         let mut g = demo_graph();
         infer(&mut g);
@@ -549,7 +657,7 @@ mod tests {
         assert!(f.node.0.ends_with("function:legacy-export-job"), "{f:?}");
         assert_eq!(f.severity, Severity::Medium);
         assert_eq!(f.title, "Runtime no longer supported");
-        assert_eq!(f.detail, "python3.9 stopped getting security patches on December 15, 2025. Move it to python3.13 or later.");
+        assert_eq!(f.detail, "python3.9 stopped getting security patches on December 15, 2025. It looks unused: delete it, or move it to python3.13 or later.");
     }
 
     #[test]
@@ -571,7 +679,7 @@ mod tests {
         ] {
             let f = runtime_findings(&lambda_on(runtime), after);
             assert_eq!(f.len(), 1, "{runtime}");
-            assert!(f[0].detail.starts_with(runtime) && f[0].detail.ends_with(&format!("Move it to {target}.")), "{}", f[0].detail);
+            assert!(f[0].detail.starts_with(runtime) && f[0].detail.ends_with(&format!("ove it to {target}.")), "{}", f[0].detail);
         }
     }
 
@@ -595,6 +703,101 @@ mod tests {
         for r in ["plaintext_secret", "alarm", "cross_env_access", "unused_permission", "deprecated_runtime"] {
             assert!(rules.contains(r), "missing {r}: {rules:?}");
         }
+    }
+
+    #[test]
+    fn access_to_another_environment_says_what_to_do() {
+        let mut g = demo_graph();
+        infer(&mut g);
+        let cross = findings(&g, scanned_on("2026-11-24")).into_iter().find(|f| f.rule == "cross_env_access").expect("the demo has one");
+        assert!(cross.detail.ends_with(" Remove that permission from its role."), "{}", cross.detail);
+    }
+
+    /// `sync`, in dev, with what is known of how it uses each resource.
+    fn sync_that(knows: &[(&str, NodeKind, Environment, EdgeKind, EvidenceKind, &str)]) -> ArchGraph {
+        let mut g = ArchGraph::default();
+        let mut add = |id: &str, kind: NodeKind, env: &Environment| {
+            let mut n = Node::new(id, kind, id);
+            n.env = Some(crate::Inferred { value: env.clone(), method: crate::InferenceMethod::Tag, confidence: 1.0 });
+            g.upsert_node(n);
+        };
+        add("sync", NodeKind::LambdaFunction, &Environment::Dev);
+        for (to, kind, env, ..) in knows {
+            add(to, kind.clone(), env);
+        }
+        for (to, _, _, verb, kind, source) in knows {
+            let ev = Evidence { kind: *kind, source: (*source).into(), detail: None, seen_at: scanned_on("2026-11-24") };
+            g.add_evidence(&"sync".into(), &(*to).into(), *verb, ev);
+        }
+        g
+    }
+
+    fn said(g: &ArchGraph, rule: &str) -> Vec<String> {
+        findings(g, scanned_on("2026-11-24")).into_iter().filter(|f| f.rule == rule).map(|f| f.detail).collect()
+    }
+
+    #[test]
+    fn a_permission_on_what_the_configuration_or_a_trace_names_is_not_called_unused() {
+        use {EdgeKind::*, EvidenceKind::*, NodeKind::*};
+        for (kind, source) in [(Declared, "env:ORDERS_TABLE"), (Observed, "xray")] {
+            // Naming a table doesn't say it is only read: sprawlr's guess is no reason to remove the write.
+            let g = sync_that(&[
+                ("orders", DynamoTable, Environment::Dev, Reads, kind, source),
+                ("orders", DynamoTable, Environment::Dev, Writes, Permitted, "iam:role/sync"),
+                ("audit", DynamoTable, Environment::Dev, Writes, Permitted, "iam:role/sync"),
+            ]);
+            let unused = said(&g, "unused_permission");
+            assert_eq!(unused.len(), 1, "{unused:?}");
+            assert!(unused[0].contains("write to audit, but nothing") && !unused[0].contains("orders"), "{unused:?}");
+        }
+    }
+
+    #[test]
+    fn sending_to_the_queue_that_only_feeds_it_is_still_not_seen_in_use() {
+        use {EdgeKind::*, EvidenceKind::*};
+        // An event source says how the queue is used, so a permission to send to it as well is one nothing explains.
+        let g = sync_that(&[
+            ("jobs", NodeKind::SqsQueue, Environment::Dev, Reads, Declared, "lambda:event_source_mapping"),
+            ("jobs", NodeKind::SqsQueue, Environment::Dev, Publishes, Permitted, "iam:role/sync"),
+        ]);
+        assert_eq!(said(&g, "unused_permission").len(), 1);
+    }
+
+    #[test]
+    fn access_to_another_environment_says_when_the_component_is_pointed_there() {
+        use {EdgeKind::*, EvidenceKind::*, NodeKind::*};
+        let cross = |kind: NodeKind, guess: EdgeKind, evidence: EvidenceKind, source: &str, may: EdgeKind| {
+            let g = sync_that(&[
+                ("orders", kind.clone(), Environment::Prod, guess, evidence, source),
+                ("orders", kind, Environment::Prod, may, Permitted, "iam:role/sync"),
+            ]);
+            said(&g, "cross_env_access")
+        };
+        assert_eq!(
+            cross(DynamoTable, Reads, Declared, "env:ORDERS_TABLE", Writes),
+            ["IAM allows it to write to orders (dev → prod), and its configuration names it. Point it at its own environment, or remove that permission from its role."]
+        );
+        assert_eq!(
+            cross(SqsQueue, Publishes, Declared, "env:QUEUE_URL", Reads),
+            ["IAM allows it to read orders (dev → prod), and its configuration names it. Point it at its own environment, or remove that permission from its role."]
+        );
+        assert_eq!(
+            cross(DynamoTable, Reads, Observed, "xray", Writes),
+            ["IAM allows it to write to orders (dev → prod), and it was seen calling it. Point it at its own environment, or remove that permission from its role."]
+        );
+    }
+
+    #[test]
+    fn permissions_not_used_are_said_once_a_verb() {
+        let allowed = |list: &[(&'static str, &str)]| said_by_verb(&list.iter().map(|(v, t)| (*v, t.to_string())).collect::<Vec<_>>());
+        assert_eq!(allowed(&[("write to", "a"), ("read", "x"), ("write to", "b"), ("write to", "c")]), "write to a, b and c, and read x");
+        assert_eq!(
+            allowed(&[("read", "a"), ("read", "b"), ("read", "c"), ("read", "d"), ("read", "e"), ("read", "f")]),
+            "read a, b, c, d and 2 more"
+        );
+        assert_eq!(allowed(&[("read", "a")]), "read a");
+        // The same things for each verb are named once.
+        assert_eq!(allowed(&[("read", "a"), ("write to", "a"), ("read", "b"), ("write to", "b")]), "read and write to a and b");
     }
 
     #[test]

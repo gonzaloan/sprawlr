@@ -1,6 +1,8 @@
 import { useRef, type ReactNode } from "react";
 import type { Index } from "../../domain";
 import { LINKS, useBackend } from "../../platform";
+import { Icon } from "../../ui/Icon";
+import { Wordmark } from "../../ui/Wordmark";
 import { Find } from "../navigation/Find";
 import { Menu } from "./Menu";
 
@@ -8,6 +10,7 @@ interface Props {
   ix: Index;
   /** "Demo account", "Last scan, 27/11/2026 21:40"… */
   source: string;
+  sourceTitle?: string;
   /** Scan, refresh, open a snapshot, back to the demo. */
   scan: ReactNode;
   /** The demo account is on screen: offer to map a real one. */
@@ -37,6 +40,7 @@ export function TopBar(p: Props) {
   const {
     ix,
     source,
+    sourceTitle,
     scan,
     demo,
     canScan,
@@ -64,8 +68,8 @@ export function TopBar(p: Props) {
         className="acct"
         label={
           <>
-            <span className="wordmark">sprawlr</span>
-            <span className="acct__source">{source}</span>
+            <Wordmark />
+            <span className="acct__source" title={sourceTitle}>{source}</span>
           </>
         }
       >
@@ -82,7 +86,7 @@ export function TopBar(p: Props) {
             disabled={!canBack}
             onClick={onBack}
           >
-            ‹
+            <Icon name="back" />
           </button>
           <button
             className="iconbtn"
@@ -91,7 +95,7 @@ export function TopBar(p: Props) {
             disabled={!canForward}
             onClick={onForward}
           >
-            ›
+            <Icon name="forward" />
           </button>
         </div>
       )}
@@ -147,7 +151,7 @@ export function TopBar(p: Props) {
         {!designing && (
           <>
             <button
-              className={`btn btn--small top__attention${attentionOn ? " is-on" : attention > 0 ? " is-alarm" : ""}`}
+              className={`btn btn--small top__attention${attentionOn ? " is-on" : ""}`}
               aria-pressed={attentionOn}
               onClick={onAttention}
             >

@@ -24,4 +24,6 @@ pub use ports::{
     Warnings,
 };
 pub use settings::{next_wait, DesktopSettings, Every, Schedule};
-pub use usecases::{refresh_health, refresh_in_background, scan_account, Background, RefreshOptions, ScanOptions, ScanResult};
+pub use usecases::{
+    read_component_errors, refresh_health, refresh_in_background, reread, scan_account, Background, RefreshOptions, ScanOptions, ScanResult,
+};

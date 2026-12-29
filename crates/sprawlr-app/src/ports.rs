@@ -5,8 +5,9 @@
 
 use crate::settings::DesktopSettings;
 use sprawlr_domain::status::Notice;
-use sprawlr_domain::{ArchGraph, Snapshot};
+use sprawlr_domain::{ArchGraph, NodeId, Snapshot};
 use sprawlr_iac::{ConfigRead, Wanted};
+use std::collections::BTreeSet;
 use std::future::Future;
 use std::sync::Arc;
 
@@ -40,7 +41,13 @@ pub trait HealthSource {
 /// Error lines from logs, stored on each resource as masked patterns
 /// (`sprawlr_domain::logs`), never as raw lines.
 pub trait ErrorLogSource {
-    fn read_errors(&self, graph: &mut ArchGraph, progress: &Progress) -> impl Future<Output = anyhow::Result<Warnings>> + Send;
+    /// Error lines of the components in `of`, or of every one that writes logs.
+    fn read_errors(
+        &self,
+        graph: &mut ArchGraph,
+        of: Option<&BTreeSet<NodeId>>,
+        progress: &Progress,
+    ) -> impl Future<Output = anyhow::Result<Warnings>> + Send;
 }
 
 /// Each resource's whole configuration, read again when a person exports code (ADR 0006). It

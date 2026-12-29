@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import type { Snapshot } from "../../domain";
+import { logErrorsOf, refreshCostSaid, type Snapshot } from "../../domain";
 import { useBackend } from "../../platform";
+import { whileBusy } from "../../ui/busy";
 
 interface Props {
   current: Snapshot;
@@ -100,7 +101,7 @@ export function ScanPanel({ current, fromScan, onLoad, onDemo }: Props) {
             <input type="checkbox" checked={logs} onChange={(e) => setLogs(e.target.checked)} disabled={!!busy} />
             <span>Read error lines from the last 24 hours of logs. Logs Insights bills per GB scanned; only masked patterns are kept, never the lines.</span>
           </label>
-          <button className="btn" onClick={() => run("scan")} disabled={!!busy}>
+          <button className="btn" {...whileBusy(!!busy, () => run("scan"))}>
             {busy === "scan" ? "Scanning…" : "Scan account"}
           </button>
           {busy && step && (
@@ -125,7 +126,7 @@ export function ScanPanel({ current, fromScan, onLoad, onDemo }: Props) {
       )}
       <div className="scan__row">
         {desktop && fromScan && (
-          <button className="btn btn--link" onClick={() => run("health")} disabled={!!busy}>
+          <button className="btn btn--link" {...whileBusy(!!busy, () => run("health"))}>
             {busy === "health" ? "Refreshing…" : "Refresh health"}
           </button>
         )}
@@ -138,6 +139,7 @@ export function ScanPanel({ current, fromScan, onLoad, onDemo }: Props) {
           </button>
         )}
       </div>
+      {desktop && fromScan && <p className="muted small">{refreshCostSaid(current.nodes.some((n) => logErrorsOf(n)))}</p>}
       <input ref={file} type="file" accept="application/json,.json" hidden onChange={(e) => e.target.files?.[0] && open(e.target.files[0])} />
       {msg && (
         <p className="scan__msg" role="alert">

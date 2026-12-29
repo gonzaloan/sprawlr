@@ -16,7 +16,7 @@ You extend `crates/sprawlr-aws`. Follow `AGENTS.md`. Steps:
    - Put subnets and security groups in `attrs.subnets` and `attrs.security_groups` so the node lands in its VPC.
 3. **Map the kind.**
    - Use an existing `NodeKind` in `sprawlr-domain/src/model.rs`, or add one with its layer.
-   - If you add one, mirror it in `app/src/domain/types.ts` and `app/src/domain/vocabulary.ts` (label and glyph).
+   - If you add one, mirror it in `app/src/domain/types.ts` and `app/src/domain/vocabulary.ts` (its label and layer), and draw its icon in `app/src/ui/icons.ts`: a test fails without one.
 4. **Test with a fixture.** Use a realistic JSON property set copied from the AWS docs and anonymised. Assert the node and every link.
 5. **Permissions.** Add the read actions to `iam-policy.json`, in the main statement or in a separate optional statement if they read content or cost money.
 6. **Telemetry, if useful.** Add metrics in `telemetry.rs` (`specs_for`), with the dimension mapping in `node_for_dimensions`.

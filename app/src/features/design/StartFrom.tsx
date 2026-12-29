@@ -16,7 +16,7 @@ export function StartFrom({
   const [app, setApp] = useState(apps[0].app);
   const shown = apps.find((a) => a.app === app) ?? apps[0];
   return (
-    <section>
+    <section className="startfrom">
       <p className="muted small">{lead}</p>
       <div className="design__row">
         {apps.length > 1 ? (

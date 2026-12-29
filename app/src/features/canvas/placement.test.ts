@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chipCorners, chipsOn, marksOn } from "./placement";
+import { boxesHolding, chipCorners, chipsOn, marksOn, nameOffsets } from "./placement";
 import type { Layout } from "./layout";
 import type { ArchNode } from "../../domain";
 import type { Rect } from "./route";
@@ -85,5 +85,44 @@ describe("chips and step numbers on a laid-out diagram", () => {
     const badge = { x: at.x - 12.5, y: at.y - 11, w: 25, h: 22 };
     const apart = badge.x + badge.w <= chip.x || chip.x + chip.w <= badge.x || badge.y + badge.h <= chip.y || chip.y + chip.h <= badge.y;
     expect(apart).toBe(true);
+  });
+});
+
+describe("a box's name", () => {
+  const box = (id: string, w: number, parent?: string) => ({ item: { kind: "box" as const, id, box: "region" as const, label: "Region us-east-1", children: [] }, parent, depth: parent ? 1 : 0, x: parent ? 20 : 0, y: parent ? 60 : 0, w, h: 300 });
+  const into = (x: number) => new Map([["a>b", [{ x, y: -40 }, { x, y: 200 }]]]);
+
+  it("sits in the corner when no line enters through it", () => {
+    expect(nameOffsets({ placed: [box("region", 600)], routes: into(400) }).get("region")).toBe(8);
+  });
+
+  it("moves aside for a line that would run under it, so the arrow is never cut", () => {
+    const x = nameOffsets({ placed: [box("region", 600)], routes: into(60) }).get("region")!;
+    expect(x).toBeGreaterThan(60);
+    expect(x).toBeLessThan(80);
+  });
+
+  it("counts lines in the diagram's coordinates, not the box's", () => {
+    expect(nameOffsets({ placed: [box("cloud", 700), box("region", 600, "cloud")], routes: into(400) }).get("region")).toBe(8);
+    expect(nameOffsets({ placed: [box("cloud", 700), box("region", 600, "cloud")], routes: into(40) }).get("region")).toBeGreaterThan(20);
+  });
+
+  it("stays in the corner rather than drift off to the middle of the box", () => {
+    const routes = new Map([60, 160, 260].map((x) => [`a>${x}`, [{ x, y: -40 }, { x, y: 200 }]]));
+    expect(nameOffsets({ placed: [box("region", 900)], routes }).get("region")).toBe(8);
+  });
+
+  it("stays in the corner of a box too narrow to move aside in", () => {
+    expect(nameOffsets({ placed: [box("region", 204)], routes: into(102) }).get("region")).toBe(8);
+  });
+});
+
+describe("the boxes that hold what is lit", () => {
+  const box = (id: string, parent?: string) => ({ item: { kind: "box" as const, id, box: "vpc" as const, label: id, children: [] }, parent, depth: 0, x: 0, y: 0, w: 100, h: 100 });
+  const tile = (id: string, parent: string) => ({ item: { kind: "group" as const, id, label: id, members: [] }, parent, depth: 1, x: 0, y: 0, w: 10, h: 10 });
+
+  it("are every box around it, and no other", () => {
+    const placed = [box("cloud"), box("vpc", "cloud"), box("public", "vpc"), box("private", "vpc"), tile("alb", "public"), tile("api", "private")];
+    expect(boxesHolding(placed, new Set(["api"]))).toEqual(new Set(["private", "vpc", "cloud"]));
   });
 });

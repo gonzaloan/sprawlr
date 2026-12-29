@@ -19,6 +19,7 @@ sprawlr-fs = { path = "../../crates/sprawlr-fs" }
 sprawlr-iac = { path = "../../crates/sprawlr-iac" }
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
 tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
 tauri-plugin-positioner = { version = "2", features = ["tray-icon"] }
 tauri-plugin-notification = "2"
 tauri-plugin-autostart = "2"

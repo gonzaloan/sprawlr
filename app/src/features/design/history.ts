@@ -1,4 +1,5 @@
 // The steps back (and forward again) through changes to a drawing.
+import type { StartNote } from "../../domain";
 
 export const HISTORY_CAP = 50;
 
@@ -7,8 +8,8 @@ export interface Loss {
   said: string;
   /** A component or connection removed; the whole drawing replaced (cleared, opened); or redrawn from an app. */
   kind: "remove" | "replace" | "start";
-  /** For a start: the app redrawn, so a redo can say it again. */
-  app?: string;
+  /** For a start: the app redrawn and what was said of it, so a redo can say it again. */
+  started?: { app: string } & StartNote;
 }
 
 interface Step<T> {
@@ -39,6 +40,18 @@ export const startHistory = <T>(present: T): History<T> => ({
   loss: null,
   merge: null,
 });
+
+/**
+ * The steps as they were left, when they lead to the drawing kept: another tab may have changed that
+ * since. With nothing kept (no storage), they are all there is of it.
+ */
+export const resumed = <T>(
+  left: History<T> | null,
+  kept: string | null,
+): History<T> | null =>
+  left && (kept === null || JSON.stringify(left.present) === kept)
+    ? left
+    : null;
 
 export function record<T>(
   h: History<T>,

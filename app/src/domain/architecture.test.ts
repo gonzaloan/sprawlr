@@ -61,13 +61,13 @@ describe("where things run", () => {
   });
 
   it("reads the subnet ids a scan stores, not only names", () => {
-    const ids = ix.snap.nodes.map((n) => (n.name === "checkout-api" && n.id.includes("prod-cluster") ? { ...n, attrs: { ...n.attrs, subnets: ["subnet-priv-a", "subnet-priv-b"] } } : n));
+    const ids = ix.snap.nodes.map((n) => (n.name === "checkout-api" && n.id.includes("prod-cluster") ? { ...n, attrs: { ...n.attrs, subnets: ["subnet-02b3c4d5e6f708192", "subnet-03c4d5e6f708192a3"] } } : n));
     const byId = buildIndex({ ...snap, nodes: ids });
     expect(placed(vpc(architectureOf(byId, appView(byId, "checkout", null)), "prod-vpc"), "checkout-api")).toMatchObject({ tier: "private", from: 0, to: 1 });
   });
 
   it("draws a resource whose subnets skip a zone once per run of zones it covers", () => {
-    const c = { ...subnet("prod-public-c", { az: "us-east-1c", auto_public_ip: true }), parent: "arn:aws:ec2:us-east-1:111122223333:vpc/vpc-0a1prod" };
+    const c = { ...subnet("prod-public-c", { az: "us-east-1c", auto_public_ip: true }), parent: "arn:aws:ec2:us-east-1:111122223333:vpc/vpc-0a1c2e3f405162738" };
     const nodes = [...ix.snap.nodes.map((n) => (n.name === "checkout-alb" ? { ...n, attrs: { ...n.attrs, subnets: ["prod-public-a", "prod-public-c"] } } : n)), c];
     const skip = buildIndex({ ...snap, nodes });
     const prod = vpc(architectureOf(skip, appView(skip, "checkout", null)), "prod-vpc");
@@ -147,11 +147,17 @@ describe("where a component runs, in its panel", () => {
     expect(whereItRuns(ix, byName("checkout-cdn"))).toBe("Global, at AWS edge locations");
   });
 
-  it("names the VPC, the region and the zones of one inside a VPC, and says when there is no VPC", () => {
+  it("names the VPC, the region and the zones of one inside a VPC, and says there is none only of what could be in one", () => {
     const api = ix.byId.get("arn:aws:ecs:us-east-1:111122223333:service/prod-cluster/checkout-api")!;
     expect(whereItRuns(ix, api)).toMatch(/, us-east-1, 2 AZs$/);
-    expect(whereItRuns(ix, byName("InvoicesTable"))).toBe("No VPC, us-east-1");
-    expect(whereItRuns(ix, byName("api.stripe.com"))).toBe("Outside your AWS account");
+    expect(whereItRuns(ix, byName("InvoiceProcessor"))).toBe("No VPC, us-east-1");
+    expect(whereItRuns(ix, byName("InvoicesTable"))).toBe("us-east-1");
+    // A scan that couldn't read the network doesn't know: what has subnets is in some VPC.
+    const lost = { ...byName("InvoiceProcessor"), attrs: { subnets: ["subnet-1"] } };
+    expect(whereItRuns(ix, lost)).toBe("us-east-1");
+    expect(whereItRuns(ix, { ...byName("InvoiceProcessor"), attrs: { placeholder: true } })).toBe("us-east-1");
+    // Its kind says it already: an external service, the internet.
+    expect(whereItRuns(ix, byName("api.stripe.com"))).toBeNull();
     expect(whereItRuns(ix, byName("ci-deploy-2023"))).toBe("Global, as IAM is");
   });
 });

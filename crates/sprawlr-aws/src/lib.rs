@@ -28,7 +28,7 @@ pub mod telemetry;
 mod testing;
 
 use sprawlr_domain::{ArchGraph, EdgeKind, Evidence, EvidenceKind, Node, NodeId, NodeKind};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub use sprawlr_app::Progress;
 use sprawlr_app::{Discovered, ErrorLogSource, HealthSource, InfraSource, Warnings};
@@ -80,13 +80,13 @@ impl HealthSource for Aws {
 }
 
 impl ErrorLogSource for Aws {
-    async fn read_errors(&self, graph: &mut ArchGraph, progress: &Progress) -> anyhow::Result<Warnings> {
+    async fn read_errors(&self, graph: &mut ArchGraph, of: Option<&BTreeSet<NodeId>>, progress: &Progress) -> anyhow::Result<Warnings> {
         let (base, account) = session(self.profile.as_deref()).await?;
         ensure_same_account(graph, &account, self.profile.as_deref())?;
         let mut warnings = Vec::new();
         for region in Self::regions_of(graph) {
             let ctx = context(&base, &account, &region);
-            warnings.extend(logs::apply(graph, &ctx, progress).await);
+            warnings.extend(logs::apply(graph, of, &ctx, progress).await);
         }
         Ok(warnings)
     }

@@ -1,71 +1,71 @@
 // Words for things: kinds of resource, connection verbs, evidence, how apps were inferred.
 import type { ArchNode, EdgeKind, Env, EvidenceKind, Layer, Method } from "./types";
 
-
-
 interface KindInfo {
   layer: Layer;
   label: string; // what a person calls it
-  glyph: string; // short mark shown on the map
 }
 
 const KINDS: Record<string, KindInfo> = {
-  account: { layer: "scope", label: "AWS account", glyph: "ACC" },
-  region: { layer: "scope", label: "Region", glyph: "RGN" },
-  availability_zone: { layer: "scope", label: "Availability zone", glyph: "AZ" },
-  vpc: { layer: "network", label: "VPC", glyph: "VPC" },
-  subnet: { layer: "network", label: "Subnet", glyph: "SN" },
-  security_group: { layer: "network", label: "Security group", glyph: "SG" },
-  route_table: { layer: "network", label: "Route table", glyph: "RT" },
-  internet_gateway: { layer: "network", label: "Internet gateway", glyph: "IGW" },
-  nat_gateway: { layer: "network", label: "NAT gateway", glyph: "NAT" },
-  vpc_endpoint: { layer: "network", label: "VPC endpoint", glyph: "VPE" },
-  transit_gateway: { layer: "network", label: "Transit gateway", glyph: "TGW" },
-  cloud_front: { layer: "edge", label: "CloudFront distribution", glyph: "CF" },
-  api_gateway: { layer: "edge", label: "API Gateway", glyph: "API" },
-  load_balancer: { layer: "edge", label: "Load balancer", glyph: "ALB" },
-  target_group: { layer: "edge", label: "Target group", glyph: "TG" },
-  route53_zone: { layer: "edge", label: "Route 53 zone", glyph: "R53" },
-  ec2_instance: { layer: "compute", label: "EC2 instance", glyph: "EC2" },
-  lambda_function: { layer: "compute", label: "Lambda function", glyph: "λ" },
-  ecs_cluster: { layer: "compute", label: "ECS cluster", glyph: "ECS" },
-  ecs_service: { layer: "compute", label: "ECS service", glyph: "ECS" },
-  eks_cluster: { layer: "compute", label: "EKS cluster", glyph: "EKS" },
-  sqs_queue: { layer: "integration", label: "SQS queue", glyph: "SQS" },
-  sns_topic: { layer: "integration", label: "SNS topic", glyph: "SNS" },
-  event_bus: { layer: "integration", label: "EventBridge bus", glyph: "EVB" },
-  event_rule: { layer: "integration", label: "EventBridge rule", glyph: "EVR" },
-  state_machine: { layer: "integration", label: "Step Functions", glyph: "SFN" },
-  kinesis_stream: { layer: "integration", label: "Kinesis stream", glyph: "KDS" },
-  rds_instance: { layer: "data", label: "RDS instance", glyph: "RDS" },
-  rds_cluster: { layer: "data", label: "Aurora / RDS cluster", glyph: "RDS" },
-  dynamo_table: { layer: "data", label: "DynamoDB table", glyph: "DDB" },
-  s3_bucket: { layer: "data", label: "S3 bucket", glyph: "S3" },
-  elasti_cache: { layer: "data", label: "ElastiCache", glyph: "EC" },
-  iam_role: { layer: "identity", label: "IAM role", glyph: "IAM" },
-  iam_policy: { layer: "identity", label: "IAM policy", glyph: "POL" },
-  secret: { layer: "identity", label: "Secret", glyph: "SEC" },
-  ssm_parameter: { layer: "identity", label: "SSM parameter", glyph: "SSM" },
-  kms_key: { layer: "identity", label: "KMS key", glyph: "KMS" },
-  internet: { layer: "external", label: "Internet", glyph: "WWW" },
-  external_endpoint: { layer: "external", label: "External service", glyph: "EXT" },
+  account: { layer: "scope", label: "AWS account" },
+  region: { layer: "scope", label: "Region" },
+  availability_zone: { layer: "scope", label: "Availability zone" },
+  vpc: { layer: "network", label: "VPC" },
+  subnet: { layer: "network", label: "Subnet" },
+  security_group: { layer: "network", label: "Security group" },
+  route_table: { layer: "network", label: "Route table" },
+  internet_gateway: { layer: "network", label: "Internet gateway" },
+  nat_gateway: { layer: "network", label: "NAT gateway" },
+  vpc_endpoint: { layer: "network", label: "VPC endpoint" },
+  transit_gateway: { layer: "network", label: "Transit gateway" },
+  cloud_front: { layer: "edge", label: "CloudFront distribution" },
+  api_gateway: { layer: "edge", label: "API Gateway" },
+  load_balancer: { layer: "edge", label: "Load balancer" },
+  target_group: { layer: "edge", label: "Target group" },
+  route53_zone: { layer: "edge", label: "Route 53 zone" },
+  ec2_instance: { layer: "compute", label: "EC2 instance" },
+  lambda_function: { layer: "compute", label: "Lambda function" },
+  ecs_cluster: { layer: "compute", label: "ECS cluster" },
+  ecs_service: { layer: "compute", label: "ECS service" },
+  eks_cluster: { layer: "compute", label: "EKS cluster" },
+  sqs_queue: { layer: "integration", label: "SQS queue" },
+  sns_topic: { layer: "integration", label: "SNS topic" },
+  event_bus: { layer: "integration", label: "EventBridge bus" },
+  event_rule: { layer: "integration", label: "EventBridge rule" },
+  state_machine: { layer: "integration", label: "Step Functions" },
+  kinesis_stream: { layer: "integration", label: "Kinesis stream" },
+  rds_instance: { layer: "data", label: "RDS instance" },
+  rds_cluster: { layer: "data", label: "Aurora / RDS cluster" },
+  dynamo_table: { layer: "data", label: "DynamoDB table" },
+  s3_bucket: { layer: "data", label: "S3 bucket" },
+  elasti_cache: { layer: "data", label: "ElastiCache" },
+  iam_role: { layer: "identity", label: "IAM role" },
+  iam_policy: { layer: "identity", label: "IAM policy" },
+  secret: { layer: "identity", label: "Secret" },
+  ssm_parameter: { layer: "identity", label: "SSM parameter" },
+  kms_key: { layer: "identity", label: "KMS key" },
+  internet: { layer: "external", label: "Internet" },
+  external_endpoint: { layer: "external", label: "External service" },
 };
+
+/** Every kind of resource with a name and an icon of its own. */
+export const KIND_TYPES: readonly string[] = Object.keys(KINDS);
 
 /** Readable names for types without a dedicated kind. */
 const OTHER: Record<string, KindInfo> = {
-  "AWS::EC2::EIP": { layer: "network", label: "Elastic IP", glyph: "EIP" },
-  "AWS::OpenSearchService::Domain": { layer: "data", label: "OpenSearch domain", glyph: "OS" },
+  "AWS::EC2::EIP": { layer: "network", label: "Elastic IP" },
+  "AWS::OpenSearchService::Domain": { layer: "data", label: "OpenSearch domain" },
 };
 
-export function kindInfo(n: ArchNode): KindInfo {
+export function kindInfo(n: Pick<ArchNode, "kind">): KindInfo {
   const k = KINDS[n.kind.type] ?? (n.kind.name ? OTHER[n.kind.name] : undefined);
   if (k) return k;
   // `Other("AWS::OpenSearchService::Domain")` → "OpenSearchService Domain"
   const parts = (n.kind.name ?? "Resource").split("::").slice(1);
-  return { layer: "compute", label: parts.join(" ") || "Resource", glyph: (parts[0] ?? "?").slice(0, 3).toUpperCase() };
+  return { layer: "compute", label: parts.join(" ") || "Resource" };
 }
 
-export const layerOf = (n: ArchNode): Layer => kindInfo(n).layer;
+export const layerOf = (n: Pick<ArchNode, "kind">): Layer => kindInfo(n).layer;
 
 /** Plurals that adding an "s" gets wrong. */
 const PLURAL: Record<string, string> = {
@@ -76,8 +76,17 @@ const PLURAL: Record<string, string> = {
   Internet: "Internet",
 };
 
+/** Kinds that are common names, not services: no capital inside a sentence. */
+const COMMON = /^(Security group|Load balancer|Target group|Route table|Internet gateway|Transit gateway|Availability zone|Region|Subnet|Secret|External service)$/;
+
+/** A kind's label inside a sentence: "security group", "Lambda function". */
+export const inSentence = (label: string): string => (COMMON.test(label) ? label.charAt(0).toLowerCase() + label.slice(1) : label);
+
 /** "Lambda functions", "EventBridge buses": a kind's label for more than one. */
 export const pluralOf = (label: string): string => PLURAL[label] ?? (label.endsWith("s") ? label : `${label}s`);
+
+/** "7 Lambda functions", "7 EventBridge buses", "7 Step Functions state machines". */
+export const groupLabel = (count: number, kind: string): string => `${count} ${pluralOf(inSentence(kind))}`;
 
 export const EDGE_VERB: Record<EdgeKind, string> = {
   invokes: "invokes",
@@ -102,15 +111,36 @@ export const edgeVerbTo = (kind: EdgeKind, target?: string) =>
 
 /**
  * Human name for a resource. CloudFormation physical names look like
- * `BillingStack-prod-InvoiceProcessor9F3A21-XK2`; people know it as `InvoiceProcessor`.
+ * `BillingStack-prod-InvoiceProcessor9F3A21-XK2`; people know it as `InvoiceProcessor`. A bucket's
+ * account number, there to be unique in all of AWS, says nothing here. Mirrors `display_name` in
+ * sprawlr-domain.
  */
 export function displayName(n: ArchNode): string {
+  const name = (n.account && n.name.replace(`-${n.account}`, "")) || n.name;
   const stack = n.tags["aws:cloudformation:stack-name"];
-  if (!stack || !n.name.toLowerCase().startsWith(stack.toLowerCase() + "-")) return n.name;
-  const rest = n.name.slice(stack.length + 1);
-  // Generated suffix: starts with a digit (`9F3A21`, `3c2b1a`), optionally followed by `-XK2`.
-  const m = rest.match(/^(.+?)(\d[A-Z0-9]{5,}|\d[a-z0-9]{5,})(-[A-Za-z0-9]+)?$/);
-  return (m ? m[1] : rest) || n.name;
+  if (!stack || !name.toLowerCase().startsWith(stack.toLowerCase() + "-")) return name;
+  return withoutGenerated(name.slice(stack.length + 1)) || name;
+}
+
+/** The random end CloudFormation gives a name: `CreateOrder-hB2mVfiVSZ1D`. */
+const RANDOM_END = /-(?=[A-Za-z0-9]*\d)(?=[A-Za-z0-9]*[A-Z])[A-Za-z0-9]{12,13}$/;
+/** A CDK hash: starts with a digit (`9F3A21`, `3c2b1a`), optionally followed by `-XK2`. */
+const HASH_END = /^(.+?)-?(\d[A-Z0-9]{5,}|\d[a-z0-9]{5,})(-[A-Za-z0-9]+)?$/;
+
+const withoutGenerated = (rest: string) => rest.replace(RANDOM_END, "").replace(HASH_END, "$1");
+
+const ONLY_ENV = /^[-_/](prod|production|stg|stage|staging|test|qa|uat|dev|development|sandbox)$/i;
+
+/**
+ * A component's name inside its app's box, where the app needs no saying again:
+ * `acme-orders-events-table` in `orders` is `events-table`. The whole name when nothing would be left.
+ */
+export function nameWithin(app: string, name: string): string {
+  const at = name.toLowerCase().indexOf(app.toLowerCase());
+  if (at < 0 || (at > 0 && !/[^a-z0-9]/i.test(name[at - 1]))) return name;
+  const rest = name.slice(at + app.length);
+  // A domain keeps its whole name, and a number or an environment alone names nothing.
+  return /^[-_/].*[a-z]/i.test(rest) && !ONLY_ENV.test(rest) ? rest.slice(1) : name;
 }
 
 export const EVIDENCE_LABEL: Record<EvidenceKind, string> = {

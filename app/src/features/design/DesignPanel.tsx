@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  looseSaid,
   startNoteSaid,
   type Design,
   type StartableApp,
   type StartNote,
 } from "../../domain";
 import { EXAMPLE_DESIGN, isExample } from "../../demo/exampleDesign";
+import { CloseButton } from "../../ui/CloseButton";
+import { Icon } from "../../ui/Icon";
 import { type Change } from "./shared";
 import type { Loss } from "./history";
 import { AddComponent } from "./AddComponent";
@@ -13,7 +16,9 @@ import { Code } from "./Code";
 import { ComponentCard } from "./ComponentCard";
 import { LineCard } from "./LineCard";
 import { openedDesign } from "./opened";
+import { SaveBar } from "./SaveBar";
 import { StartFrom } from "./StartFrom";
+import { useDesignCode } from "./useDesignCode";
 
 export type { Change } from "./shared";
 
@@ -66,7 +71,10 @@ export function DesignPanel(p: Props) {
     onClose,
     onPropose,
   } = p;
+  // The component dropped on the diagram last: it is still to be named.
+  const [unnamed, setUnnamed] = useState<string | null>(null);
   const empty = design.components.length === 0;
+  const { code, problem } = useDesignCode(design);
   const component = selected
     ? design.components.find((c) => c.id === selected)
     : undefined;
@@ -75,8 +83,6 @@ export function DesignPanel(p: Props) {
         l.from === line.from && l.to === line.to ? [i] : [],
       )
     : [];
-  // Starting from an app says so once, in its note, with the way back.
-  const undoInNote = !!started && undo?.kind === "start";
   // A design.json downloaded earlier is drawn again; a file that isn't one says so where it was opened.
   const file = useRef<HTMLInputElement>(null);
   const [openProblem, setOpenProblem] = useState<string | null>(null);
@@ -100,49 +106,53 @@ export function DesignPanel(p: Props) {
     if (started) panel.current?.parentElement?.scrollTo({ top: 0 });
     panel.current?.scrollTo({ top: 0 });
   }, [started]);
+  // What is picked on the diagram is set up here: scrolled down to the code, the panel goes back up to its card.
+  const card = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const [at, top] = [card.current, panel.current].map(
+      (e) => e?.getBoundingClientRect().top,
+    );
+    if (at !== undefined && top !== undefined && at < top)
+      card.current!.scrollIntoView({ block: "start" });
+  }, [selected, line?.from, line?.to]);
 
   return (
     <aside ref={panel} className="panel design" aria-label="Design a service">
       <header className="panel__head">
         <div>
           <h2>Design a service</h2>
-          <p className="muted">
-            Draw it, and get the Terraform and CloudFormation that deploy it.
-          </p>
+          {empty && (
+            <p className="muted">
+              Draw it, and get the Terraform and CloudFormation that deploy it.
+            </p>
+          )}
           {(canUndo || canRedo) && (
-            <p className="design__history small">
+            <div className="design__history">
               <button
-                className="linkish"
+                className="toolbtn"
                 disabled={!canUndo}
                 onClick={onUndo}
                 aria-keyshortcuts="Meta+Z Control+Z"
               >
-                Undo
+                <Icon name="undo" /> Undo
               </button>
               <button
-                className="linkish"
+                className="toolbtn"
                 disabled={!canRedo}
                 onClick={onRedo}
                 aria-keyshortcuts="Meta+Shift+Z Control+Y"
               >
-                Redo
+                <Icon name="redo" /> Redo
               </button>
-            </p>
+              {/* What Undo takes back, when the last change lost work. */}
+              <span className="small" role="status">
+                {undo?.said && `${undo.said}.`}
+              </span>
+            </div>
           )}
         </div>
-        <button className="panel__close" aria-label="Close" onClick={onClose}>
-          ×
-        </button>
+        <CloseButton label="Close" onClick={onClose} />
       </header>
-
-      {undo && !undoInNote && (
-        <p className="design__undo small" role="status">
-          {undo.said}.{" "}
-          <button className="linkish" onClick={onUndo}>
-            Undo
-          </button>
-        </p>
-      )}
 
       {started && (
         <div className="design__note small">
@@ -157,40 +167,41 @@ export function DesignPanel(p: Props) {
             {startNoteSaid(started).map((line) => (
               <p key={line}>{line}</p>
             ))}
-            {undoInNote && (
-              <button className="linkish" onClick={onUndo}>
-                Undo
-              </button>
-            )}
           </div>
-          <button
-            className="panel__close"
-            aria-label="Dismiss"
-            onClick={onStartedSeen}
-          >
-            ×
-          </button>
+          <CloseButton label="Dismiss" onClick={onStartedSeen} />
         </div>
       )}
 
       {/* Always here: what is added shows up at once in the picked component's connections. */}
-      <AddComponent design={design} onChange={onChange} onAdded={onSelect} />
-      {component ? (
-        <ComponentCard
-          key={`${component.id}:${component.name}`}
-          design={design}
-          id={component.id}
-          onChange={onChange}
-          onDone={() => onSelect(null)}
-          onPropose={onPropose}
-        />
-      ) : picked.length > 0 ? (
-        <LineCard
-          design={design}
-          at={picked}
-          onChange={onChange}
-          onDone={onLineDone}
-        />
+      <AddComponent
+        design={design}
+        onChange={onChange}
+        onAdded={(id, dropped) => {
+          setUnnamed(dropped ? id : null);
+          onSelect(id);
+        }}
+      />
+      {component || picked.length > 0 ? (
+        <div ref={card} className="design__picked">
+          {component ? (
+            <ComponentCard
+              key={component.id}
+              design={design}
+              id={component.id}
+              onChange={onChange}
+              onDone={() => onSelect(null)}
+              onPropose={onPropose}
+              unnamed={component.id === unnamed}
+            />
+          ) : (
+            <LineCard
+              design={design}
+              at={picked}
+              onChange={onChange}
+              onDone={onLineDone}
+            />
+          )}
+        </div>
       ) : empty ? (
         <>
           {apps.length > 0 && (
@@ -224,12 +235,20 @@ export function DesignPanel(p: Props) {
         </>
       ) : (
         <p className="muted small">
-          Click a component on the diagram to connect it to another, rename it
-          or remove it.
+          <span className="with-mouse">
+            Drag from one component to another to connect them.{" "}
+          </span>
+          Click one to connect it, rename it or remove it.
         </p>
       )}
 
-      {!empty && <Code design={design} onChange={onChange} />}
+      {component && looseSaid(design) && (
+        <p className="muted small with-mouse">
+          You can also drag from one component to another on the diagram.
+        </p>
+      )}
+
+      {!empty && <Code design={design} open={selected} code={code} onChange={onChange} />}
 
       {!empty && (
         <details className="design__again">
@@ -287,6 +306,7 @@ export function DesignPanel(p: Props) {
           if (f) void open(f);
         }}
       />
+      {!empty && <SaveBar design={design} code={code} problem={problem} />}
     </aside>
   );
 }

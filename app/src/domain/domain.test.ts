@@ -4,6 +4,7 @@ import {
   apps,
   buildIndex,
   displayName,
+  nameWithin,
   drawnInAnother,
   envChoices,
   firstEnv,
@@ -16,9 +17,12 @@ import {
   nameParts,
   hopVerb,
   nameList,
+  neighboursOf,
+  partsOf,
   permissionOnly,
   runsSaid,
   shown,
+  type Flag,
   type Snapshot,
 } from ".";
 
@@ -30,6 +34,27 @@ describe("vocabulary", () => {
   it("strips CloudFormation suffixes from names", () => {
     expect(displayName(byName("BillingStack-prod-InvoiceProcessor9F3A21-XK2"))).toBe("InvoiceProcessor");
     expect(displayName(byName("checkout-api"))).toBe("checkout-api");
+    const named = (name: string) => displayName({ ...byName("checkout-api"), name, account: "111122223333", tags: { "aws:cloudformation:stack-name": "BillingStack-prod" } });
+    expect(named("BillingStack-prod-CreateOrder-hB2mVfiVSZ1D")).toBe("CreateOrder");
+    expect(named("BillingStack-prod-notifications")).toBe("notifications");
+    expect(named("billingstack-prod-site-111122223333")).toBe("site");
+    expect(named("billingstack-prod-logs-3c2b1a-9zz")).toBe("logs");
+  });
+
+  it("leaves out the account number a bucket carries to be unique", () => {
+    expect(displayName({ ...byName("checkout-api"), name: "orders-logs-111122223333", account: "111122223333", tags: {} })).toBe("orders-logs");
+  });
+
+  it("doesn't say an app's name again inside its box", () => {
+    expect(nameWithin("orders", "acme-orders-events-table")).toBe("events-table");
+    expect(nameWithin("orders", "orders-api")).toBe("api");
+    expect(nameWithin("orders", "orders")).toBe("orders");
+    expect(nameWithin("orders", "reorders-api")).toBe("reorders-api");
+    expect(nameWithin("orders", "OrdersFunction")).toBe("OrdersFunction");
+    expect(nameWithin("orders", "orders.example.com")).toBe("orders.example.com");
+    expect(nameWithin("orders", "orders-20260101")).toBe("orders-20260101");
+    expect(nameWithin("orders", "orders-dev"), "an environment alone names nothing either").toBe("orders-dev");
+    expect(nameWithin("orders", "orders-dev-events")).toBe("dev-events");
   });
 });
 
@@ -149,7 +174,7 @@ describe("how often a flow runs", () => {
   });
 
   it("is the last 24 hours for what starts itself: a schedule may run once a month", () => {
-    expect(runsSaid({ trigger: "self_started", runs_24h: 1 })).toBe("1 in the last 24 h");
+    expect(runsSaid({ trigger: "self_started", runs_24h: 1 })).toBe("1 in 24 h");
   });
 
   it("is nothing when it isn't measured", () => {
@@ -161,5 +186,38 @@ describe("an app", () => {
   it("counts the components the diagram draws, not the roles, keys and secrets they are set up with", () => {
     const billing = apps(buildIndex(demo as unknown as Snapshot), "prod", []).find((a) => a.name === "billing")!;
     expect(billing.count).toBe(5);
+  });
+
+  it("says who else it talks to, and how", () => {
+    const index = buildIndex(demo as unknown as Snapshot);
+    const beyond = neighboursOf(index, partsOf(index, "billing", "prod", new Map()), displayName);
+    expect(beyond.map((x) => [displayName(x.node), x.said])).toEqual([
+      ["checkout-order-events", ["delivers to InvoiceProcessor"]],
+      ["api.stripe.com", ["InvoiceProcessor calls it"]],
+    ]);
+  });
+
+  it("says what only IAM allows is only allowed", () => {
+    const base = demo as unknown as Snapshot;
+    const idOf = (name: string) => base.nodes.find((n) => displayName(n) === name)!.id;
+    const permitted = { from: idOf("reports-worker"), to: idOf("InvoicesTable"), kind: "reads", evidence: [{ kind: "permitted", source: "iam:role", detail: null, seen_at: null }] };
+    const index = buildIndex({ ...base, edges: [...base.edges, permitted] } as Snapshot);
+    const beyond = neighboursOf(index, partsOf(index, "reporting", "prod", new Map()), displayName);
+    expect(beyond.find((x) => displayName(x.node) === "InvoicesTable")?.said).toEqual(["reports-worker reads it (allowed by IAM)"]);
+  });
+
+  it("names what it counts, what is flagged first", () => {
+    const index = buildIndex(demo as unknown as Snapshot);
+    const named = (flags: Map<string, Flag>) => partsOf(index, "billing", "prod", flags).map((n) => displayName(n));
+    const parts = named(new Map([[index.snap.nodes.find((n) => displayName(n) === "invoicepdfs")!.id, { level: "medium", why: "" }]]));
+    expect(parts).toHaveLength(apps(index, "prod", []).find((a) => a.name === "billing")!.count);
+    expect(parts).toEqual(["invoicepdfs", "InvoiceProcessor", "InvoicesTable", "MonthlyClose", "PdfRenderer"]);
+  });
+
+  it("is listed when the diagram draws something of it: roles alone are no app to look at", () => {
+    const role = { ...snap.nodes.find((n) => n.kind.type === "iam_role")!, id: "role-alone", app: { value: "console-roles", method: "name", confidence: 1 } };
+    const names = apps(buildIndex({ ...snap, nodes: [...snap.nodes, role] } as unknown as Snapshot), null, []).map((a) => a.name);
+    expect(names).toContain("billing");
+    expect(names).not.toContain("console-roles");
   });
 });

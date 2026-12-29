@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useBackend, type Every, type Settings } from "../../platform";
+import { Icon } from "../../ui/Icon";
 
 const INTERVALS: { value: Every | null; label: string; perDay?: number }[] = [
   { value: null, label: "Off" },
@@ -41,9 +42,9 @@ export function TraySettings({ onBack }: { onBack: () => void }) {
 
   return (
     <div className="tray__settings">
-      <header className="tray__bar">
-        <button className="btn btn--small btn--quiet" onClick={onBack} data-autofocus>
-          Back
+      <header className="tray__bar tray__bar--back">
+        <button className="iconbtn" aria-label="Back" title="Back" onClick={onBack} data-autofocus>
+          <Icon name="back" />
         </button>
         <h1 className="tray__title">Settings</h1>
       </header>

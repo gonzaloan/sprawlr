@@ -81,6 +81,10 @@ pub struct Flow {
     /// Errors in the last 24 h: the caller's synchronous path once (the most any of its components
     /// saw: one failure shows at each of them), plus the work done in the background.
     pub errors_24h: f64,
+    /// When all of them came in the hours before the scan, how many hours: a failure under way, not how
+    /// every day is. Nothing when some came at an hour the scan doesn't know.
+    #[serde(default)]
+    pub errors_within_h: Option<usize>,
     /// Errors in the last 24 h at each of its components, its share of any shared with other flows.
     #[serde(default)]
     pub errors_at: Vec<NodeErrors>,
@@ -101,6 +105,9 @@ pub struct Flow {
 
 /// A limit closer than this many times today's traffic is to act on now; further, to plan for.
 pub const ACT_NOW_HEADROOM: f64 = 1.2;
+
+/// A limit this many times today's traffic away, or more, isn't worth a word.
+pub const FAR_HEADROOM: f64 = 10.0;
 
 /// Less than this many errors a day, rounded, is none: a flow or a component with fewer has no mark.
 pub const LEAST_ERRORS: f64 = 0.5;

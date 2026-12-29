@@ -2,6 +2,8 @@ use super::*;
 use crate::analysis::display_name;
 use crate::fixtures::demo_graph;
 use crate::infer::infer;
+use crate::{Evidence, EvidenceKind, Node, NodeKind};
+use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 
 fn demo() -> (ArchGraph, Insights) {
@@ -45,16 +47,75 @@ fn orders_db_is_the_first_bottleneck() {
     let first = &i.capacity[0];
     assert_eq!(named(&g, &first.node), "checkout-orders-db");
     assert!(first.headroom < 1.5, "{}", first.headroom);
-    assert!(i.insights.iter().any(|x| x.kind == "bottleneck" && x.title == "checkout-orders-db saturates first"));
+    assert!(i.insights.iter().any(|x| x.kind == "bottleneck" && x.title == "checkout-orders-db reaches its limit first"));
 }
 
 #[test]
 fn flow_rules_fire_on_demo() {
     let (_, i) = demo();
     let kinds: BTreeSet<&str> = i.insights.iter().map(|x| x.kind.as_str()).collect();
-    for k in ["bottleneck", "shared_dependency", "error_origin", "missing_dlq", "visibility_timeout"] {
+    for k in ["bottleneck", "error_origin", "missing_dlq", "visibility_timeout"] {
         assert!(kinds.contains(k), "missing {k}: {kinds:?}");
     }
+}
+
+#[test]
+fn the_event_bus_every_account_has_is_not_something_to_remove() {
+    let mut g = ArchGraph::new();
+    for name in ["default", "orders"] {
+        g.upsert_node(Node::new(format!("arn:aws:events:us-east-1:111122223333:event-bus/{name}").as_str(), NodeKind::EventBus, name));
+    }
+    let unused: Vec<String> = lifecycle(&g).into_iter().map(|l| l.node.0).collect();
+    assert_eq!(unused, ["arn:aws:events:us-east-1:111122223333:event-bus/orders"]);
+}
+
+/// What a fortnight of telemetry says of a component: how much went through it.
+fn quiet(id: &str, kind: NodeKind, total: f64) -> Node {
+    let mut n = Node::new(id, kind, id);
+    n.attrs = json!({"activity": {"days": 14, "total": total}});
+    n
+}
+
+#[test]
+fn what_waits_for_something_to_go_wrong_is_not_unused_for_being_quiet() {
+    let mut g = ArchGraph::new();
+    let mut alerts = quiet("alerts", NodeKind::SnsTopic, 0.0);
+    alerts.attrs["told_by_alarms"] = json!(["api-5xx"]);
+    g.upsert_node(alerts);
+    for id in ["orders", "orders-dlq", "forgotten"] {
+        g.upsert_node(quiet(id, NodeKind::SqsQueue, if id == "orders" { 9.0 } else { 0.0 }));
+    }
+    let redrive = Evidence {
+        kind: EvidenceKind::Declared,
+        source: "sqs:redrive_policy".into(),
+        detail: Some("dead-letter queue".into()),
+        seen_at: chrono::Utc::now(),
+    };
+    g.add_evidence(&"orders".into(), &"orders-dlq".into(), EdgeKind::Publishes, redrive);
+    let unused: Vec<String> = lifecycle(&g).into_iter().map(|l| l.node.0).collect();
+    assert_eq!(unused, ["forgotten"]);
+}
+
+#[test]
+fn what_is_busy_is_in_use_even_when_nothing_is_seen_using_it() {
+    let mut g = ArchGraph::new();
+    g.upsert_node(quiet("sync", NodeKind::DynamoTable, 5.5));
+    g.upsert_node(Node::new("exports", NodeKind::S3Bucket, "exports"));
+    // Nothing seen talks to these, but they have work: connections open, a CPU that isn't resting.
+    let gauge = |id: &str, kind: NodeKind, key: &str, value: f64| {
+        let mut n = Node::new(id, kind, id);
+        n.attrs = json!({"metrics": [{"key": key, "stat": "Average", "values": vec![value; 24]}]});
+        n
+    };
+    g.upsert_node(gauge("orders-db", NodeKind::RdsInstance, "connections", 40.0));
+    g.upsert_node(gauge("poller", NodeKind::EcsService, "cpu", 22.0));
+    g.upsert_node(gauge("old-db", NodeKind::RdsInstance, "connections", 0.0));
+    g.upsert_node(gauge("old-box", NodeKind::Ec2Instance, "cpu", 1.6));
+    let said: BTreeMap<String, String> = lifecycle(&g).into_iter().map(|l| (l.node.0, l.reason)).collect();
+    assert_eq!(said.keys().collect::<Vec<_>>(), ["exports", "old-box", "old-db"]);
+    // What it was judged by is said with it.
+    assert_eq!(said["old-box"], "No connections seen, in or out, and its CPU peaked at 2%.");
+    assert_eq!(said["old-db"], "No connections seen, in or out, and none open to it in the last 24 hours.");
 }
 
 #[test]
@@ -76,13 +137,73 @@ fn error_messages_from_logs_reach_flows_and_the_origin() {
     let (g, i) = demo();
     let origin = i.insights.iter().find(|x| x.kind == "error_origin" && x.title.contains("InvoiceProcessor")).unwrap();
     assert!(origin.detail.contains("Timeout calling https://api.stripe.com"), "{}", origin.detail);
-    assert!(origin.action.as_deref().unwrap().contains("73%"), "{:?}", origin.action);
+    assert!(origin.action.as_deref().unwrap().contains("answers in time"), "{:?}", origin.action);
     let f = i.flows.iter().find(|f| f.name == "Web requests to checkout").unwrap();
     let top: Vec<(String, &str)> = f.top_errors.iter().map(|e| (named(&g, &e.node), e.message.as_str())).collect();
     assert_eq!(top[0].1, "Timeout calling https://api.stripe.com/v1/invoices after N ms");
     // ECS has no error metric: its error lines count toward the flow.
     assert!(top.iter().any(|(n, m)| n == "checkout-api" && m.contains("connection pool exhausted")), "{top:?}");
     assert!(f.errors_24h >= 26.0 + 7.0, "{}", f.errors_24h);
+}
+
+#[test]
+fn errors_that_all_came_in_the_last_hours_say_so_not_only_how_many_a_day() {
+    let (g, i) = demo();
+    let said = |start: &str, i: &Insights| {
+        let x = i.insights.iter().find(|x| x.kind == "error_origin" && x.title.contains(start)).unwrap();
+        x.detail.clone()
+    };
+    assert!(
+        said("InvoiceProcessor", &i).contains("All of them came in the 3 hours before the scan, 14 in the last one."),
+        "{}",
+        said("InvoiceProcessor", &i)
+    );
+    // What callers see is counted where they see it: at the load balancer.
+    assert!(
+        said("checkout-api", &i).contains("All of them came in the 3 hours before the scan, 8 in the last one."),
+        "{}",
+        said("checkout-api", &i)
+    );
+
+    let within = |i: &Insights| i.flows.iter().find(|f| f.name == "Web requests to checkout").unwrap().errors_within_h;
+    assert_eq!(within(&i), Some(3));
+
+    // Errors only its logs count came at an hour nobody knows: nothing is said of all of them.
+    let mut logged = ArchGraph::from_snapshot(&g.snapshot());
+    let id = g.nodes().find(|n| n.name.contains("InvoiceProcessor") && n.attrs.get("log_errors").is_some()).unwrap().id.clone();
+    logged.node_mut(&id).unwrap().attrs["metrics"] = json!([]);
+    assert_eq!(within(&analyze(&logged)), None);
+
+    // Errors all day long are how it is, not something that began.
+    let mut g = g;
+    let id = g.nodes().find(|n| n.name.contains("InvoiceProcessor") && n.attrs.get("log_errors").is_some()).unwrap().id.clone();
+    for m in g.node_mut(&id).unwrap().attrs["metrics"].as_array_mut().unwrap().iter_mut().filter(|m| m["key"] == "errors") {
+        m["values"][2] = json!(1.0);
+    }
+    let i = analyze(&g);
+    assert!(!said("InvoiceProcessor", &i).contains("All of them"));
+    assert_eq!(within(&i), None);
+}
+
+#[test]
+fn errors_seen_at_two_doors_are_all_recent_only_when_they_are_at_both() {
+    let mut g = demo_graph();
+    let api = g.nodes().find(|n| n.id.0.ends_with("service/prod-cluster/checkout-api")).unwrap().id.clone();
+    let mut door = Node::new("partners-alb", NodeKind::LoadBalancer, "partners-alb");
+    door.attrs = json!({"metrics": [
+        {"key": "requests", "stat": "Sum", "values": vec![1000.0; 24]},
+        {"key": "errors_5xx", "stat": "Sum", "values": vec![10.0; 24]},
+    ]});
+    g.upsert_node(door);
+    let declared =
+        || Evidence { kind: EvidenceKind::Declared, source: "test".into(), detail: None, seen_at: "2026-11-20T10:00:00Z".parse().unwrap() };
+    g.add_evidence(&"internet".into(), &"partners-alb".into(), EdgeKind::RoutesTo, declared());
+    g.add_evidence(&"partners-alb".into(), &api, EdgeKind::RoutesTo, declared());
+    infer(&mut g);
+    let i = analyze(&g);
+    let origin = i.insights.iter().find(|x| x.kind == "error_origin" && x.title == "Errors start at checkout-api").unwrap();
+    assert!(origin.detail.contains("through checkout-alb's and partners-alb's 5xx"), "{}", origin.detail);
+    assert!(!origin.detail.contains("All of them"), "{}", origin.detail);
 }
 
 #[test]
@@ -123,7 +244,7 @@ fn what_the_caller_sees_comes_first_and_the_background_apart() {
     assert!(origins.iter().any(|x| x.title == "In the background, errors start at InvoiceProcessor"), "{origins:?}");
     // The same numbers as the flow: what callers see, how many start at checkout-api, and the rest.
     let d = &origins[0].detail;
-    assert!(d.contains("see 12 errors a day, through checkout-alb's 5xx"), "{d}");
+    assert!(d.contains("see 12 errors a day (0.03% of runs), through checkout-alb's 5xx"), "{d}");
     assert!(d.contains("7 start at checkout-api") && d.contains("no cause for the other 5"), "{d}");
     // The detail gives the numbers; the action doesn't claim the message is all of them.
     let action = origins[0].action.as_deref().unwrap();
@@ -173,7 +294,7 @@ fn each_flow_says_what_saturates_first_in_it() {
     let worker = i.insights.iter().find(|x| x.kind == "bottleneck" && x.title.starts_with("reports-worker")).expect("reports-worker");
     assert_eq!(worker.priority, super::Priority::Medium);
     assert!(worker.detail.contains("Files uploaded to reports-uploads"), "{}", worker.detail);
-    assert!(i.insights.iter().any(|x| x.kind == "bottleneck" && x.title == "checkout-orders-db saturates first"));
+    assert!(i.insights.iter().any(|x| x.kind == "bottleneck" && x.title == "checkout-orders-db reaches its limit first"));
 }
 
 #[test]
@@ -183,8 +304,87 @@ fn a_limit_is_to_act_on_now_only_when_it_is_close() {
     let (_, i) = demo();
     let limits: Vec<(&str, super::Priority)> =
         i.insights.iter().filter(|x| x.kind == "bottleneck").map(|x| (x.title.as_str(), x.priority)).collect();
-    assert!(limits.contains(&("checkout-orders-db saturates first", super::Priority::Medium)), "{limits:?}");
+    assert!(limits.contains(&("checkout-orders-db reaches its limit first", super::Priority::Medium)), "{limits:?}");
     assert!(limits.iter().all(|(_, p)| *p != super::Priority::High), "{limits:?}");
+}
+
+#[test]
+fn an_api_behind_its_cdn_is_one_flow_not_two() {
+    // The load balancer has a public address of its own, but its CDN is how people get to it.
+    let mut g = demo_graph();
+    let alb = g.nodes().find(|n| n.name == "checkout-alb").unwrap().id.clone();
+    let declared =
+        Evidence { kind: EvidenceKind::Declared, source: "test".into(), detail: None, seen_at: "2026-11-20T10:00:00Z".parse().unwrap() };
+    assert!(g.add_evidence(&NodeId("internet".into()), &alb, EdgeKind::RoutesTo, declared));
+    infer(&mut g);
+    let to_checkout: Vec<Flow> =
+        analyze(&g).flows.into_iter().filter(|f| f.trigger == Trigger::Internet && f.app.as_deref() == Some("checkout")).collect();
+    assert_eq!(to_checkout.iter().filter(|f| f.nodes.contains(&alb)).count(), 1);
+    assert!(to_checkout.iter().all(|f| f.entry != alb));
+}
+
+#[test]
+fn a_public_load_balancer_behind_an_api_nobody_reaches_keeps_its_flow() {
+    // An API with its public endpoint turned off has no way in: what it routes to is still reached on its own.
+    let g = demo_graph();
+    let alb = g.nodes().find(|n| n.name == "checkout-alb").unwrap().id.clone();
+    let cdn = g.nodes().find(|n| n.name == "checkout-cdn").unwrap().id.clone();
+    let declared =
+        || Evidence { kind: EvidenceKind::Declared, source: "test".into(), detail: None, seen_at: "2026-11-20T10:00:00Z".parse().unwrap() };
+    let mut closed = ArchGraph::default();
+    closed.upsert_node(g.node(&NodeId("internet".into())).unwrap().clone());
+    closed.upsert_node(g.node(&alb).unwrap().clone());
+    closed.upsert_node(g.node(&cdn).unwrap().clone());
+    let api = NodeId("api".into());
+    closed.upsert_node(Node::new("api", NodeKind::EcsService, "checkout-api"));
+    let route = |g: &mut ArchGraph, from: &NodeId, to: &NodeId| assert!(g.add_evidence(from, to, EdgeKind::RoutesTo, declared()));
+    let internet = NodeId("internet".into());
+    route(&mut closed, &alb, &api);
+    route(&mut closed, &cdn, &alb);
+    route(&mut closed, &internet, &alb);
+    let entries = |g: &ArchGraph| analyze(g).flows.into_iter().map(|f| f.entry).collect::<Vec<_>>();
+    assert_eq!(entries(&closed), std::slice::from_ref(&alb), "what routes to it is not reached from the internet");
+
+    // Two front doors that route to each other are one flow, never none.
+    route(&mut closed, &internet, &cdn);
+    route(&mut closed, &alb, &cdn);
+    assert_eq!(entries(&closed).len(), 1);
+}
+
+#[test]
+fn a_limit_far_from_todays_traffic_is_not_worth_a_word() {
+    // An account with little traffic saturates nowhere: "at 900,000× today's traffic" is no news.
+    let (g, i) = demo();
+    let far: Vec<Capacity> = i.capacity.iter().map(|c| Capacity { headroom: 12.0, ..c.clone() }).collect();
+    assert!(!super::rules::insights(&g, &i.flows, &far).iter().any(|x| x.kind == "bottleneck"));
+}
+
+#[test]
+fn a_load_too_small_to_round_is_said_as_such() {
+    assert_eq!(super::capacity::about(0.004, "concurrent executions"), "less than 0.1 concurrent executions at the busiest hour");
+    assert_eq!(super::capacity::about(2.34, "requests per second"), "about 2.3 requests per second at the busiest hour");
+}
+
+#[test]
+fn flows_of_one_app_with_one_name_are_told_apart_by_where_they_start() {
+    let mut g = demo_graph();
+    let cdn = g.nodes().find(|n| n.name == "checkout-cdn").unwrap().clone();
+    let api = g.nodes().find(|n| n.name == "checkout-api").unwrap().id.clone();
+    let mut other = Node::new("arn:aws:cloudfront::111122223333:distribution/ADMIN", NodeKind::CloudFront, "checkout-admin-cdn");
+    other.tags = cdn.tags.clone();
+    let id = other.id.clone();
+    g.upsert_node(other);
+    let internet = NodeId("internet".into());
+    let declared =
+        || Evidence { kind: EvidenceKind::Declared, source: "test".into(), detail: None, seen_at: "2026-11-20T10:00:00Z".parse().unwrap() };
+    assert!(g.add_evidence(&internet, &id, EdgeKind::RoutesTo, declared()));
+    assert!(g.add_evidence(&id, &api, EdgeKind::RoutesTo, declared()));
+    infer(&mut g);
+    let names: Vec<String> = analyze(&g).flows.into_iter().map(|f| f.name).collect();
+    assert!(names.contains(&"Web requests to checkout-cdn".to_string()), "{names:?}");
+    assert!(names.contains(&"Web requests to checkout-admin-cdn".to_string()), "{names:?}");
+    assert!(!names.contains(&"Web requests to checkout".to_string()), "{names:?}");
+    assert!(names.contains(&"MonthlyClose runs".to_string()), "the rest keep theirs: {names:?}");
 }
 
 #[test]
@@ -236,18 +436,4 @@ fn errors_only_a_load_balancer_returns_are_not_said_to_start_there() {
     assert_eq!(origin.title, "Errors come back through checkout-alb", "{origin:?}");
     assert!(origin.detail.contains("returned by what checkout-alb routes to"), "{}", origin.detail);
     assert!(!origin.detail.contains("start at checkout-alb"), "{}", origin.detail);
-}
-
-#[test]
-fn a_component_several_flows_share_is_to_plan_for_only_in_a_single_zone() {
-    let shared = |single_az: bool| {
-        let mut g = demo_graph();
-        let db = g.nodes().find(|n| n.name == "BillingStack-prod-InvoicesTable" || n.name.contains("InvoicesTable")).unwrap().id.clone();
-        g.node_mut(&db).unwrap().attrs["multi_az"] = serde_json::Value::Bool(!single_az);
-        infer(&mut g);
-        let i = analyze(&g);
-        i.insights.iter().find(|x| x.kind == "shared_dependency" && x.nodes.contains(&db)).map(|x| x.priority).expect("shared")
-    };
-    assert_eq!(shared(true), Priority::Medium);
-    assert_eq!(shared(false), Priority::Low);
 }

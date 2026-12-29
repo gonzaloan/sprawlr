@@ -277,7 +277,7 @@ pub struct ResourceAnswer {
 fn settings(n: &Node) -> serde_json::Value {
     let mut v = n.attrs.clone();
     if let Some(o) = v.as_object_mut() {
-        for k in ["metrics", "alarms", "policies", "log_errors", "broad_permissions", "placeholder", "activity"] {
+        for k in ["metrics", "alarms", "told_by_alarms", "policies", "log_errors", "broad_permissions", "placeholder", "activity"] {
             o.remove(k);
         }
     }
@@ -415,7 +415,7 @@ pub fn flow(s: &Snapshot, q: &str) -> Result<FlowAnswer, Lookup> {
         runs_24h: f.runs_24h,
         errors_24h: f.errors_24h,
         caller_waits_ms: f.sync_latency_ms,
-        slowest: f.slowest.as_ref().map(&name),
+        slowest: f.slowest.as_ref().map(name),
         steps,
         most_frequent_errors: f.top_errors.iter().map(|e| format!("{} × {} in {}", e.count, e.message, name(&e.node))).collect(),
         recommendations: s

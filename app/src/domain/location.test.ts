@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import demo from "../demo/demo-snapshot.json";
-import { backTo, buildIndex, fromHash, HOME, insightsOf, panelFor, placeIn, switchedTo, popped, pushed, resolve, startAt, stepBack, toHash, type Snapshot, type Whereabouts } from ".";
+import { backTo, buildIndex, lettingGo, fromHash, HOME, insightsOf, openingGroup, panelFor, picking, placeIn, placeOfFound, switchedTo, popped, pushed, resolve, startAt, stepBack, toHash, viewBackTo, waysAt, waysIn, type Snapshot, type Way, type Whereabouts } from ".";
 
 const snap = demo as unknown as Snapshot;
 const ix = buildIndex(snap);
@@ -95,13 +95,111 @@ describe("Escape", () => {
     expect(stepBack(withLine)).toEqual(at({ kind: "overview" }, api));
   });
 
-  it("goes back to the list a place was opened from, as its back link does", () => {
-    const flow = { kind: "flow" as const, id: flows[0].id };
-    const list = at({ kind: "overview" }, null, true);
+  it("goes from a component to the group it was opened from, then to the place", () => {
     const api = byName("checkout-api").id;
-    // A component open in it closes first; then the list comes back, not the whole account.
-    expect(stepBack(at(flow, api), list)).toEqual(at(flow));
-    expect(stepBack(at(flow), list)).toEqual(list);
+    const list = openingGroup(at({ kind: "overview" }), "group:box:x:dynamo_table");
+    const member = picking(list, api, true);
+    expect(fromHash(toHash(member))).toEqual(member);
+    expect(stepBack(member)).toEqual(list);
+    expect(picking(member, null)).toEqual(list);
+    expect(stepBack(list)).toEqual(at({ kind: "overview" }));
+  });
+
+  it("closes a group's list when a component is picked anywhere else", () => {
+    const api = byName("checkout-api").id;
+    const list = openingGroup(at({ kind: "overview" }, api), "group:box:x:dynamo_table");
+    expect(list.selected).toBeNull();
+    expect(picking(list, api)).toEqual(at({ kind: "overview" }, api));
+    expect(picking(list, null)).toEqual(at({ kind: "overview" }));
+  });
+
+  it("opens what is found where the diagram is, unless that shows nothing of it", () => {
+    const app = { kind: "app" as const, name: "checkout" };
+    expect(placeOfFound(app, false)).toEqual(app);
+    expect(placeOfFound(app, true)).toEqual({ kind: "overview" });
+    expect(placeOfFound({ kind: "cleanup" }, true)).toEqual({ kind: "cleanup" });
+    // A drawing has no panel for a component of the account.
+    expect(placeOfFound({ kind: "design" }, false)).toEqual({ kind: "overview" });
+  });
+});
+
+describe("the ways back a step carries", () => {
+  const api = byName("checkout-api").id;
+  const db = byName("checkout-orders-db").id;
+  const flow = { kind: "flow" as const, id: flows[0].id };
+  const list = at({ kind: "overview" }, null, true);
+  /** The flow opened from the list, on the component where its errors start. */
+  const toList: Way = { place: flow, node: api, origin: list, said: "What needs attention", view: "list" };
+  /** The database, found while the flow was open. */
+  const toFlow: Way = { place: null, node: db, origin: at(flow), said: "Steps of Web", view: "flow" };
+
+  it("take the component a place opened on straight back: the steps were never open", () => {
+    expect(stepBack(at(flow, api), toList)).toEqual(list);
+    // A line opened over it closes first.
+    expect(stepBack({ ...at(flow, api), line: "a>b" }, toList)).toEqual(at(flow, api));
+  });
+
+  it("go through the steps once they, or anything else there, were shown", () => {
+    const [seen] = waysAt([toList], at(flow));
+    expect(stepBack(at(flow, api), seen)).toEqual(at(flow));
+    expect(stepBack(at(flow), seen)).toEqual(list);
+    expect(waysAt([toList], at(flow, db))[0].node).toBeNull();
+    expect(waysAt([toList], { ...at(flow, api), line: "a>b" })).toEqual([toList]);
+  });
+
+  it("close the list opened over the flow before leaving it", () => {
+    const [seen] = waysAt([toList], at(flow, null, true));
+    expect(stepBack(at(flow, null, true), seen)).toEqual(at(flow));
+    expect(stepBack(at(flow, api, true), seen)).toEqual(at(flow, null, true));
+  });
+
+  it("take a component found to where it was looked for, and end when something else is picked", () => {
+    expect(stepBack(at({ kind: "overview" }, db), toFlow)).toEqual(at(flow));
+    expect(waysAt([toFlow], at({ kind: "overview" }, db))).toEqual([toFlow]);
+    expect(waysAt([toFlow], at({ kind: "overview" }, api))).toEqual([]);
+  });
+
+  it("keep the ones under the last: a flow opened from a component found goes back to it, then on", () => {
+    const fromDb: Way = { place: flow, node: null, origin: at({ kind: "overview" }, db), said: "checkout-orders-db", view: "db" };
+    expect(waysAt([toFlow, fromDb], at(flow, api))).toEqual([toFlow, fromDb]);
+    expect(waysAt([toFlow, fromDb], at({ kind: "cleanup" }))).toEqual([]);
+    // Found inside a flow opened from the list: picking another component there still goes back to the list.
+    expect(waysAt([toList, { ...toFlow, origin: at(flow) }], at(flow, api)).map((w) => w.view)).toEqual(["list"]);
+  });
+
+  it("lets go at once of all the components followed one from another, back to what the first closes to", () => {
+    const over = { kind: "overview" as const };
+    const cdn = byName("checkout-cdn").id;
+    const followed = (from: Whereabouts, node: string): Way => ({ place: null, node, origin: from, said: "", view: node, followed: true });
+    // Opened on the diagram, then two links.
+    const two = [followed(at(over, api), db), followed(at(over, db), cdn)];
+    expect(stepBack(at(over, cdn), two[1])).toEqual(at(over, db));
+    expect(lettingGo({ here: at(over, cdn), ways: two })).toEqual({ here: at(over), ways: [] });
+    // One link inside a flow: its steps, and the list the flow was opened from still behind them.
+    const inFlow = lettingGo({ here: at(flow, db), ways: [{ ...toList, node: null }, followed(at(flow, api), db)] });
+    expect(inFlow.here).toEqual(at(flow));
+    expect(inFlow.ways.map((w) => w.view)).toEqual(["list"]);
+    // From the component the flow opened on: the steps were never open.
+    expect(lettingGo({ here: at(flow, db), ways: [toList, followed(at(flow, api), db)] })).toEqual({ here: list, ways: [] });
+    // Found, not followed: it goes where it was looked for, as its way back does.
+    expect(lettingGo({ here: at(over, db), ways: [toFlow] })).toEqual({ here: at(flow), ways: [] });
+    expect(lettingGo({ here: at(over, api), ways: [] })).toEqual({ here: at(over), ways: [] });
+  });
+
+  it("name the view to go back to when a step lands where one of them started, and no other", () => {
+    expect(viewBackTo([toList], { here: list, ways: [] })).toBe("list");
+    expect(viewBackTo([toList], { here: HOME, ways: [] })).toBeNull();
+    const nested = [toList, { ...toFlow, origin: at(flow, api) }];
+    expect(viewBackTo(nested, { here: at(flow, api), ways: [toList] })).toBe("flow");
+    expect(viewBackTo(nested, { here: list, ways: [] })).toBe("list");
+    // The same whereabouts reached another way is another step.
+    expect(viewBackTo(nested, { here: at(flow, api), ways: [] })).toBeNull();
+  });
+
+  it("are read from a history entry, one without them included", () => {
+    expect(waysIn({ at: 1, ways: [toList] })).toEqual([toList]);
+    expect(waysIn({ at: 1 })).toEqual([]);
+    expect(waysIn(null)).toEqual([]);
   });
 });
 
@@ -125,11 +223,13 @@ describe("history steps", () => {
 });
 
 describe("the panel", () => {
-  const none = { designing: false, line: false, selected: false, attention: false, flow: null, cleanup: false, app: null };
+  const none = { designing: false, line: false, selected: false, group: null, attention: false, flow: null, cleanup: false, app: null };
 
   it("shows the most specific thing open: a line, a component, the list, then the place", () => {
     expect(panelFor({ ...none, line: true, selected: true, attention: true, flow: "Web" })).toBe("connection");
     expect(panelFor({ ...none, selected: true, attention: true, flow: "Web" })).toBe("details");
+    expect(panelFor({ ...none, group: "9 DynamoDB tables", attention: true })).toBe("group");
+    expect(panelFor({ ...none, group: "9 DynamoDB tables", selected: true })).toBe("details");
     expect(panelFor({ ...none, attention: true, flow: "Web" })).toBe("attention");
     expect(panelFor({ ...none, flow: "Web" })).toBe("steps");
     expect(panelFor({ ...none, cleanup: true })).toBe("cleanup");
@@ -141,6 +241,8 @@ describe("the panel", () => {
   it("says where closing goes back to: the list, the flow's steps, cleanup, the app", () => {
     expect(backTo({ ...none, attention: true, flow: "Web" })).toBe("What needs attention");
     expect(backTo({ ...none, flow: "Web" })).toBe("Steps of Web");
+    expect(backTo({ ...none, group: "9 DynamoDB tables", selected: true, flow: "Web" })).toBe("9 DynamoDB tables");
+    expect(backTo({ ...none, group: "9 DynamoDB tables", flow: "Web" })).toBe("Steps of Web");
     expect(backTo({ ...none, cleanup: true })).toBe("Probably not needed");
     expect(backTo({ ...none, app: "checkout" })).toBe("checkout");
     expect(backTo(none)).toBeNull();
@@ -180,6 +282,14 @@ describe("where switching environment lands", () => {
   it("comes back to where the environment was left", () => {
     const left = at({ kind: "flow", id: web().id }, inEnv("checkout-api", "prod"));
     expect(switchedTo(ix, flows, at({ kind: "overview" }), "prod", left)).toEqual({ here: left, closed: null });
+    // What is probably not needed is the account's: switching environment with it open keeps it open.
+    expect(switchedTo(ix, flows, at({ kind: "cleanup" }), "prod", left).here.place).toEqual({ kind: "cleanup" });
+    // Opened since arriving, and there too: it stays, rather than close for what was there before.
+    const app = at({ kind: "app", name: "checkout" });
+    expect(switchedTo(ix, flows, app, "prod", HOME, true).here.place).toEqual(app.place);
+    expect(switchedTo(ix, flows, at({ kind: "overview" }, inEnv("checkout-api", "dev")), "prod", left, true).here.selected).toBe(inEnv("checkout-api", "prod"));
+    // Nothing of it there: where it was left beats an empty account.
+    expect(switchedTo(ix, flows, at({ kind: "overview" }), "prod", left, true).here).toEqual(left);
     // Left where the snapshot no longer has it: as if never left.
     const gone = at({ kind: "flow", id: "nope" });
     expect(switchedTo(ix, flows, at({ kind: "overview" }), "prod", gone).here.place).toEqual({ kind: "overview" });

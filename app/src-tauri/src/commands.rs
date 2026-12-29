@@ -13,13 +13,19 @@ use sprawlr_domain::Snapshot;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_notification::{NotificationExt, PermissionState};
+use tauri_plugin_opener::OpenerExt;
 
 pub fn set_state(app: &AppHandle, state: RefreshState) {
     let desk = app.state::<Desk>();
     if let Ok(mut s) = desk.refresh.lock() {
         *s = state;
     }
-    let _ = app.emit("refresh-state", desk.info());
+    redraw(app);
+}
+
+/// Shows what the desk knows now, in the popover and the tray.
+fn redraw(app: &AppHandle) {
+    let _ = app.emit("refresh-state", app.state::<Desk>().info());
     tray::update(app);
 }
 
@@ -47,6 +53,17 @@ pub fn succeeded(app: &AppHandle, snapshot: &Snapshot, warnings: usize) {
     set_state(app, RefreshState::Idle);
     let _ = app.emit("snapshot-changed", snapshot);
     desk.wake.notify_one();
+}
+
+/// The error lines of one component were read: the new snapshot reaches every window and the tray's
+/// status. How the last health read went, and when the next one is due, stay as they were.
+fn logs_read(app: &AppHandle, snapshot: &Snapshot) {
+    let desk = app.state::<Desk>();
+    if let Ok(mut c) = desk.current.lock() {
+        *c = Current::of(snapshot, c.warnings);
+    }
+    redraw(app);
+    let _ = app.emit("snapshot-changed", snapshot);
 }
 
 /// A read failed. A sign-in problem pauses background refresh until a read works; other
@@ -140,6 +157,48 @@ pub async fn refresh_health(
     }
 }
 
+/// The error lines one component wrote in the last day, with the last profile used (Logs Insights,
+/// billed per GB scanned: only ever when a person asks from its panel). The new snapshot reaches every
+/// window as any other read does; what is answered are the parts that could not be read.
+#[tauri::command]
+pub async fn read_component_errors(app: AppHandle, desk: State<'_, Desk>, component: String) -> Result<Vec<String>, String> {
+    let Ok(_one_at_a_time) = desk.work.try_lock() else { return Err(BUSY.into()) };
+    let Some(stored) = desk.snapshots.latest().map_err(|e| e.to_string())? else {
+        return Err("Scan an account first.".into());
+    };
+    let source = Aws::new(desk.prefs().last_profile, vec![]);
+    let component = component.as_str().into();
+    match sprawlr_app::read_component_errors(&source, &stored, &component, Some(&desk.snapshots), &progress(&app, false)).await {
+        Ok(r) => {
+            logs_read(&app, &r.snapshot);
+            Ok(r.warnings)
+        }
+        Err(e) => Err(failed(&app, &e, true)),
+    }
+}
+
+/// Opens a page of the AWS console in the person's browser. Nothing else is ever opened from here.
+#[tauri::command]
+pub fn open_in_aws(app: AppHandle, url: String) -> Result<(), String> {
+    if !is_aws_console(&url) {
+        return Err("sprawlr only opens pages of the AWS console.".into());
+    }
+    app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
+}
+
+fn is_aws_console(url: &str) -> bool {
+    let host = url.strip_prefix("https://").and_then(|rest| rest.split(['/', '?', '#']).next()).unwrap_or_default();
+    host == "console.aws.amazon.com" || host.strip_suffix(".console.aws.amazon.com").is_some_and(is_region)
+}
+
+/// "us-east-1", "ap-southeast-2", "us-gov-west-1": letters in parts, then a number.
+fn is_region(s: &str) -> bool {
+    let parts: Vec<&str> = s.split('-').collect();
+    let Some((number, words)) = parts.split_last() else { return false };
+    let word = |w: &&str| !w.is_empty() && w.chars().all(|c| c.is_ascii_lowercase());
+    words.len() >= 2 && words.iter().all(word) && !number.is_empty() && number.chars().all(|c| c.is_ascii_digit())
+}
+
 /// "Refresh health" from the tray or the popover: the stored scan, with the last profile.
 #[tauri::command]
 pub async fn refresh_stored(app: AppHandle) -> Result<(), String> {
@@ -171,13 +230,10 @@ pub fn refresh_state(desk: State<'_, Desk>) -> RefreshInfo {
     desk.info()
 }
 
-/// The last scan, if there is one, with its status (computed for files written before
-/// status existed).
+/// The last scan, if there is one, as this version reads it.
 #[tauri::command]
 pub fn last_snapshot(desk: State<'_, Desk>) -> Option<Snapshot> {
-    let mut s = desk.snapshots.latest().ok().flatten()?;
-    s.status = Some(s.status_or_compute());
-    Some(s)
+    desk.snapshots.latest().ok().flatten().map(|s| sprawlr_app::reread(&s))
 }
 
 #[tauri::command]
@@ -392,5 +448,27 @@ mod tests {
         let mut d = design();
         d.region = "mars".into();
         assert!(design_code(d).unwrap_err().contains("mars is not an AWS region"));
+    }
+
+    #[test]
+    fn only_the_aws_console_is_opened() {
+        for ok in [
+            "https://console.aws.amazon.com/iam/home",
+            "https://us-east-1.console.aws.amazon.com/lambda/home?region=us-east-1#/functions/a",
+        ] {
+            assert!(is_aws_console(ok), "{ok}");
+        }
+        for no in [
+            "http://console.aws.amazon.com/",
+            "https://console.aws.amazon.com.example.com/",
+            "https://example.com/#.console.aws.amazon.com",
+            "https://user@us-east-1.console.aws.amazon.com/",
+            "file:///etc/passwd",
+            "https://.console.aws.amazon.com/",
+            "https://phd.console.aws.amazon.com/",
+            "https://us-east-1.console.aws.amazon.com:8443/",
+        ] {
+            assert!(!is_aws_console(no), "{no}");
+        }
     }
 }

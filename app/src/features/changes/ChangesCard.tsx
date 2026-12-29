@@ -1,23 +1,30 @@
 import { useState } from "react";
 import type { Changes, Index } from "../../domain";
 
-const SHOWN = 5;
+const SHOWN = 6;
 
-/** What changed since the previous scan, most telling first, under a heading that says since when. Rows about a resource open it. */
-export function ChangesCard({ changes, ix, onNode }: { changes: Changes; ix: Index; onNode: (id: string) => void }) {
+interface Props {
+  changes: Changes;
+  /** The items of what needs attention listed over it, marked as new there. */
+  listed: Set<string>;
+  ix: Index;
+  onNode: (id: string) => void;
+}
+
+/** What else changed since the previous scan, most telling first, under a heading that says since when. Rows about a resource open it. */
+export function ChangesCard({ changes, listed, ix, onNode }: Props) {
   const [all, setAll] = useState(false);
-  const rows = changes.rows ?? [];
+  const rows = (changes.rows ?? []).filter((r) => !r.key || !listed.has(r.key));
   if (!rows.length) {
     return (
       <section className="changes">
-        <p className="muted small">Nothing changed.</p>
+        <p className="muted small">Nothing else changed.</p>
       </section>
     );
   }
   const shown = all ? rows : rows.slice(0, SHOWN);
   return (
     <section className="changes" aria-label="What changed since the previous scan">
-      <p className="changes__summary">{changes.summary}.</p>
       <ul className="changes__list">
         {shown.map((r, i) => {
           const body = (

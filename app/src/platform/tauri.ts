@@ -14,7 +14,7 @@ async function on<T>(event: string, listener: (payload: T) => void) {
 }
 
 export const tauriBackend: Backend = {
-  can: { scan: true, saveDocsToFolder: true, exportCode: true, designToFolder: true, tray: true, historyKeys: true },
+  can: { scan: true, saveDocsToFolder: true, exportCode: true, designToFolder: true, tray: true, openInAws: true, readErrors: true, historyKeys: true },
   async view() {
     const { getCurrentWindow } = await import("@tauri-apps/api/window");
     return getCurrentWindow().label === "tray" ? "tray" : "main";
@@ -22,6 +22,8 @@ export const tauriBackend: Backend = {
   listProfiles: () => call<string[]>("list_profiles"),
   scan: (r: ScanRequest) => call<ScanResult>("scan", { profile: r.profile, regions: r.regions, telemetry: r.health, logs: r.errorLogs }),
   refreshHealth: (profile, snapshot) => call<ScanResult>("refresh_health", { profile, snapshot }),
+  openInAws: (url) => call<void>("open_in_aws", { url }),
+  readComponentErrors: (component) => call<string[]>("read_component_errors", { component }),
   lastSnapshot: () => call<Snapshot | null>("last_snapshot"),
   async saveDocs(snapshot) {
     const { open } = await import("@tauri-apps/plugin-dialog");

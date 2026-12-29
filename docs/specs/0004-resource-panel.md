@@ -16,7 +16,7 @@ Opening any resource answers, in this order and without leaving the panel:
 - how it behaved in the last 24 hours;
 - how it is set up, in words, and what changed since the last scan.
 
-For an IAM role, the panel names who can take it on (services, accounts, identity providers) and who does, and what it allows by service, with the resources in the scan it reaches.
+For an IAM role, the panel names who can assume it (services, accounts, identity providers) and who does, and what it allows by service, with the resources in the scan it reaches.
 
 ## Scope
 
@@ -25,7 +25,7 @@ For an IAM role, the panel names who can take it on (services, accounts, identit
 - What a role allows, by service: access level, actions, and the resources of this scan they cover. Computed once in the domain from the policies already read, and kept on the role.
 - Who IAM lets into a resource: the roles whose policies reach it, by name or because they reach every resource of that service.
 - A compute resource's panel shows the role it runs as and what that role allows.
-- Readable configuration for every kind sprawlr extracts, with the JSON still one click away.
+- Readable configuration for every kind sprawlr extracts, values made of several parts included.
 - The changes of the last comparison that touch this resource.
 
 **Out (and why):**
@@ -38,17 +38,17 @@ For an IAM role, the panel names who can take it on (services, accounts, identit
 
 The panel keeps its place on the right. Sections appear only when they have something to say.
 
-1. **Header:** name, kind, and one line on what that kind does ("Gives permissions to whatever takes it on").
+1. **Header:** name, kind, and one line on what that kind does ("Gives permissions to whatever assumes it").
 2. **Needs attention:** findings and "probably not needed", as today.
 3. **Facts:** app, environment, where it runs, what it runs. "Show what breaks if this fails".
 4. **Part of:** the flows through it.
-5. **Connections:** "Into it" and "From it", each as its line says it, in the direction it is drawn, with its evidence; what only IAM allows, and the diagram leaves out, apart as "Allowed by IAM, not seen in use", not counted. For a role, "Who can take it on" lists the trust policy in words ("Lambda functions", "account 444455556666", "GitHub Actions, when its conditions hold"), and "Taken on by" the resources of this scan that do. A role nothing in the scan takes on says so, and how long ago it was last used.
+5. **Connections:** "Into it" and "From it", each as its line says it, in the direction it is drawn, with its evidence; what only IAM allows, and the diagram leaves out, apart as "Allowed by IAM, not seen in use", not counted. For a role, "Who can assume it" lists the trust policy in words ("Lambda functions", "account 444455556666", "GitHub Actions, when its conditions hold"), and "Assumed by" the resources of this scan that do. A role nothing in the scan assumes says so, and how long ago it was last used.
 6. **Permissions:**
    - role, under "What it may do": one row per service ("DynamoDB: read and write, on orders and invoices", "every SQS queue", "when its conditions hold"), then denies, then the AWS managed policies no row counts, with a plain description when known;
    - compute, under "Permissions": "Runs as checkout-api-task-role", with the same rows;
-   - anything IAM can reach: "Allowed in by IAM", one row per role with its access level, and "every table" when the grant is service-wide. A deny of every action takes the resource out.
-7. **Headroom, Last 24 hours, Errors in logs:** as today. They come before the configuration: they are what someone checks first.
-8. **Configuration:** labelled settings ("Point-in-time recovery: On"). "Show as JSON" for the attributes as read.
+   - anything IAM can reach: "Allowed in by IAM", one row per role with its access level, and "every table" when the grant is service-wide. A deny of every action takes the resource out. A role with full access to the account is said apart, in one line: it reaches everything, so it says nothing of this one.
+7. **Errors in logs, Headroom, Last 24 hours:** right under what to act on or plan for and what changed since the last scan: they are what someone on call checks first. What is only good to know waits below them, unless there is nothing more pressing.
+8. **Configuration:** labelled settings ("Point-in-time recovery: On"). Beside each, what the same component has in another environment when it differs ("dev: 1"), and how many differ in the title ("4 differ from dev"); what always differs, such as its cluster or its ids, is left out.
 9. **Since the last scan:** the rows of the comparison about this resource.
 10. **Tags, Identifier.**
 
@@ -67,14 +67,16 @@ Empty states: a role with no policies says "No policies attached". A scan from b
 
 ## Acceptance criteria
 
-- [x] Given a role trusted by `lambda.amazonaws.com`, when it is opened, then "Who can take it on" says "Lambda functions" and "Taken on by" lists the functions of this scan that use it.
+- [x] Given a role trusted by `lambda.amazonaws.com`, when it is opened, then "Who can assume it" says "Lambda functions" and "Assumed by" lists the functions of this scan that use it.
 - [x] Given a trust policy with an `sts:ExternalId` condition, when it is scanned, then the snapshot holds the key `sts:ExternalId` and not its value.
 - [x] Given a role allowed `dynamodb:GetItem` and `dynamodb:PutItem` on one table, when it is opened, then it shows "DynamoDB: read and write" on that table, as a link.
 - [x] Given a role allowed `dynamodb:*` on `*`, when a table is opened, then "Allowed in by IAM" lists that role with "every table".
 - [x] Given a Lambda function, when it is opened, then the panel names the role it runs as and what that role allows.
-- [x] Given a DynamoDB table, when it is opened, then its settings read as labelled values, and the JSON is one click away.
+- [x] Given a DynamoDB table, when it is opened, then its settings read as labelled values.
+- [x] Given a component with a copy of the same kind and name in another environment, when its configuration is unfolded, then each setting that differs shows the other's value beside it.
+- [x] Given a role that may do anything in the account, when any other component is opened, then that role is named in one line under the ones allowed in, not listed among them.
 - [x] Given a snapshot without `trust` (scanned before this change), when a role is opened, then the panel says to scan again, and nothing breaks.
-- [x] Given the demo account, when its roles are opened, then each shows who can take it on and what it allows.
+- [x] Given the demo account, when its roles are opened, then each shows who can assume it and what it allows.
 
 ## Open questions
 

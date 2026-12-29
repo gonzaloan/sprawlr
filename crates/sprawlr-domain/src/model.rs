@@ -94,6 +94,15 @@ pub enum NodeKind {
 }
 
 impl NodeKind {
+    /// Takes work and hands it on to whoever reads it.
+    pub fn is_buffer(&self) -> bool {
+        matches!(self, NodeKind::SqsQueue | NodeKind::SnsTopic | NodeKind::EventBus | NodeKind::KinesisStream)
+    }
+
+    pub fn is_store(&self) -> bool {
+        self.layer() == Layer::Data
+    }
+
     pub fn layer(&self) -> Layer {
         use NodeKind::*;
         match self {
@@ -256,6 +265,16 @@ impl Edge {
 
     pub fn has(&self, kind: EvidenceKind) -> bool {
         self.evidence.iter().any(|e| e.kind == kind)
+    }
+
+    /// Lambda reads this source for the function and invokes it with what arrives.
+    pub fn from_stream(&self) -> bool {
+        self.evidence.iter().any(|v| v.source == "lambda:event_source_mapping")
+    }
+
+    /// A queue gives here the messages it could not get handled: its dead-letter queue.
+    pub fn is_redrive(&self) -> bool {
+        self.evidence.iter().any(|v| v.detail.as_deref() == Some("dead-letter queue"))
     }
 
     /// Permitted but never declared nor observed → likely over-permission.

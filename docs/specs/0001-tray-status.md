@@ -10,7 +10,7 @@ Whoever looks after an AWS account with sprawlr (an on-call engineer, a tech lea
 
 - The icon shows the account's level without opening anything: Act now, Plan for it, All clear or No status. The levels differ by shape alone, so they can be told apart in greyscale and as a macOS template icon.
 - One click (macOS, Windows) or the menu (Linux) shows the status line, the top 3 items, flows with errors and the cleanup amount. One more click opens that item in the full app.
-- The popover and the briefing never disagree: same items, same order, same numbers, because both read the snapshot.
+- The popover and What needs attention for the whole account never disagree: same items, same order, same numbers, because both read the snapshot. The app opens on one environment, whose list is that part of it.
 - No new AWS cost by default. With default settings sprawlr makes no AWS call the person did not ask for. With background refresh on, it makes at most 96, 24 or 6 health refreshes a day (every 15 min, 1 h or 4 h).
 
 ## Scope
@@ -38,10 +38,11 @@ Whoever looks after an AWS account with sprawlr (an on-call engineer, a tech lea
 
 | State | When | Badge on the sprawlr mark | Tooltip (macOS, Windows) |
 |---|---|---|---|
-| Act now | `level = act_now` | solid triangle with "!" | `sprawlr: Act now. 2 to act on now, 3 to plan for` |
-| Plan for it | `plan_for_it` | hollow ring | `sprawlr: Plan for it. Nothing urgent, 3 to plan for` |
+| Act now | `level = act_now` | solid triangle with "!" | `sprawlr: Act now. 5 to act on now, 6 to plan for` |
+| Plan for it | `plan_for_it` | hollow ring | `sprawlr: Plan for it. Nothing urgent, 6 to plan for` |
 | All clear | `all_clear` | none, mark only | `sprawlr: All clear. Nothing needs attention` |
-| No status | nothing stored, or `not_measured` | dashed outline | `sprawlr: No status yet. Open sprawlr to scan an account` |
+| No status | nothing stored | dashed outline | `sprawlr: No status yet. Open sprawlr to scan an account` |
+| Health not read | `not_measured` | dashed outline | `sprawlr: Health not read. 6 to plan for` |
 
 - While a refresh runs, or after one fails, the icon keeps the last known level. The tooltip adds ` · Refreshing…`, ` · Last refresh failed` or ` · Sign in again to refresh`.
 - On Windows and Linux the badge is also coloured, using the `--alarm` and `--warn` values. Colour is never the only signal.
@@ -50,7 +51,7 @@ Whoever looks after an AWS account with sprawlr (an on-call engineer, a tech lea
 
 ```
 ┌───────────────────────────────────────────┐
-│ Act now: 2 to act on now, 3 to plan for   │  disabled: the status line
+│ Act now: 5 to act on now, 6 to plan for   │  disabled: the status line
 ├───────────────────────────────────────────┤
 │ Show status                               │
 │ Open sprawlr                              │
@@ -75,15 +76,17 @@ Changes from the brief, and why:
 │ Read 12 min ago                          │
 ├──────────────────────────────────────────┤
 │ /!\ Act now                              │
-│ 2 to act on now, 3 to plan for           │
+│ 5 to act on now, 6 to plan for           │
 ├──────────────────────────────────────────┤
 │ ▌Act now                                 │
-│ ▌Errors start at InvoiceProcessor      › │
+│ ▌Errors start at checkout-api          › │
 │ ▌Act now                                 │
-│ ▌checkout-orders-db saturates first    › │
-│ ▌Plan for it                             │
-│ ▌InvoicesTable is on 2 flows           › │
-│  See all 7 in sprawlr                    │
+│ ▌In the background, errors start at    › │
+│ ▌InvoiceProcessor                        │
+│ ▌Act now                                 │
+│ ▌ci-deploy-2023: Role with full access › │
+│ ▌to everything                           │
+│  See all 15 in sprawlr                   │
 ├──────────────────────────────────────────┤
 │ Flows with errors, last 24 h             │
 │  Web requests to checkout        45    › │
@@ -107,7 +110,7 @@ Changes from the brief, and why:
 - An attention item opens the same place the briefing would: its flow if it has one, otherwise its first resource.
 - A flow row opens that flow.
 - The cleanup row opens "Probably not needed".
-- "See all 7 in sprawlr" and "Open sprawlr" open the overview.
+- "See all 15 in sprawlr" opens What needs attention with every environment shown, so the list is the one counted. "Open sprawlr" opens the app where it was.
 
 **Text details:**
 - The account line shows "default credentials" when no profile is set, and "Demo account" in the preview.
@@ -181,7 +184,7 @@ Changes from the brief, and why:
 pub enum Level { ActNow, PlanForIt, AllClear, NotMeasured }       // serde snake_case
 pub struct AccountStatus {
     pub level: Level,
-    pub headline: String,                   // "2 to act on now, 3 to plan for"
+    pub headline: String,                   // "5 to act on now, 6 to plan for"
     pub account: Option<String>,            // the account id the nodes carry
     pub counts: Counts,                     // act_now, plan_for_it, good_to_know
     pub top: Vec<StatusItem>,               // first 3 insights, in briefing order
@@ -201,9 +204,9 @@ The first matching row sets the level:
 
 | Level | When | Headline |
 |---|---|---|
-| `act_now` | at least one insight is High | "{h} to act on now", plus ", {m} to plan for" if any are Medium |
+| `act_now` | at least one insight or finding is High | "{h} to act on now", plus ", {m} to plan for" if any are Medium |
+| `not_measured` | no High, and no node has an alarm state or metrics | "{m} to plan for" if any are Medium, otherwise "Scan with alarms, metrics and traces on to see errors and load" |
 | `plan_for_it` | no High, at least one Medium | "Nothing urgent, {m} to plan for" |
-| `not_measured` | no node has an alarm state or metrics | "Health not read" |
 | `all_clear` | anything else | "Nothing needs attention" |
 
 **Levels:**
@@ -211,7 +214,7 @@ The first matching row sets the level:
 - `not_measured` exists because "All clear" after a scan with telemetry off would be false.
 
 **Items:**
-- `key` is `"{kind}:{first node id}"`. It stays the same across refreshes, because titles carry no counts.
+- `key` is `"{kind}:{first node id}"`, and for a metric also which one. It stays the same across refreshes, because titles carry no counts.
 - `open` is the item's flow if it has one, otherwise its first node. This is where the briefing goes when the item is clicked.
 
 **Notifications (`news`):**
@@ -358,10 +361,10 @@ New members of the `Backend` port (`platform/backend.ts`):
 ## Acceptance criteria
 
 Rust tests (domain and app):
-- [ ] Given the demo account, when its snapshot is taken, then `status.level` is `act_now`, the headline is "2 to act on now, 3 to plan for", and `top` is, in order:
-  - "Errors start at InvoiceProcessor", which opens the flow "Web requests to checkout";
-  - "checkout-orders-db saturates first", which opens checkout-orders-db;
-  - "InvoicesTable is on 2 flows", which opens InvoicesTable.
+- [ ] Given the demo account, when its snapshot is taken, then `status.level` is `act_now`, the headline is "5 to act on now, 6 to plan for", and `top` is, in order:
+  - "Errors start at checkout-api", which opens the flow "Web requests to checkout";
+  - "In the background, errors start at InvoiceProcessor", which opens the same flow;
+  - "ci-deploy-2023: Role with full access to everything", which opens ci-deploy-2023.
 - [ ] Given the demo, then `flows_with_errors` is "Web requests to checkout" (45) then "MonthlyClose runs" (26), and `cleanup` is 5 resources at 36.50 USD a month.
 - [ ] Given insights whose highest priority is Medium, then the level is `plan_for_it` and the headline is "Nothing urgent, N to plan for".
 - [ ] Given only Low insights and nodes with metrics, then the level is `all_clear` with "Nothing needs attention". Given the same insights and no node with metrics or an alarm state, then the level is `not_measured`.
@@ -415,8 +418,11 @@ The open questions of the draft, as decided by the owner:
 
 Differences from the design above, and why:
 - `AccountStatus.items` holds every item in briefing order and `top()` returns the first three. A separate `error_origins` list was not needed: `news` compares all act-now items, which also covers alarms.
-- `Target` has a third variant, `Cleanup`, for the "Probably not needed" row.
-- `status::of` takes the graph and the insights (findings are not needed).
+- `Target` has two more variants: `Cleanup`, for the "Probably not needed" row, and `Attention`, for "See all".
+- `status::of` takes the graph, the insights and the findings: the tray counts the same items What needs attention lists for the whole account, in the same order. It left findings out at first, so the tray said 2 to act on now while the app said 5. An alarm or a metric is not said again when an insight at least as urgent is about the same component.
+- An alarm is to act on now, except in an environment known not to be production (dev, test, staging), where it is to plan for. With no environment known, nothing says it isn't production.
+- "Nothing urgent" is said only when health was read: without it, urgent is not known.
+- "Probably not needed" is counted for the whole account, in the tray and in the app.
 - Close-to-tray off: closing the main window quits explicitly, because the hidden popover window would otherwise keep the process alive.
 - No `popoverState` or component split beyond `TrayPopover`, `TraySettings`, `RefreshLine` and `LevelMark`; `can.tray` is a boolean and the place name ("menu bar" / "system tray") comes with the settings.
 - Pause and back-off live in `sprawlr_app::Schedule` (tested), not in the driver. `refresh_in_background` takes `now` from its caller.

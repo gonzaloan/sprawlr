@@ -3,8 +3,9 @@
 
 use crate::demo_config;
 use crate::ports::{ConfigSource, Discovered, ErrorLogSource, HealthSource, InfraSource, Progress, Warnings};
-use sprawlr_domain::{fixtures::demo_graph, ArchGraph};
+use sprawlr_domain::{fixtures::demo_graph, ArchGraph, NodeId};
 use sprawlr_iac::{ConfigRead, NotRead, ResourceConfig, Wanted};
+use std::collections::BTreeSet;
 
 /// The demo account analysed exactly as a scan would be (IAM reach, inference, analysis),
 /// with what changed since [`earlier`], for drivers that need a snapshot without running the
@@ -80,7 +81,7 @@ impl HealthSource for Demo {
 }
 
 impl ErrorLogSource for Demo {
-    async fn read_errors(&self, _: &mut ArchGraph, _: &Progress) -> anyhow::Result<Warnings> {
+    async fn read_errors(&self, _: &mut ArchGraph, _: Option<&BTreeSet<NodeId>>, _: &Progress) -> anyhow::Result<Warnings> {
         Ok(vec![])
     }
 }

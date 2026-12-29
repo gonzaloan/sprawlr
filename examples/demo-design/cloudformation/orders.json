@@ -2,6 +2,18 @@
   "AWSTemplateFormatVersion": "2010-09-09",
   "Description": "Orders: written by sprawlr from a design. Tables and buckets are kept if the stack is deleted.",
   "Outputs": {
+    "AuditName": {
+      "Description": "The name AWS gave audit",
+      "Value": {
+        "Ref": "Audit"
+      }
+    },
+    "CreateOrderName": {
+      "Description": "The name AWS gave create-order",
+      "Value": {
+        "Ref": "CreateOrder"
+      }
+    },
     "OrdersApiUrl": {
       "Description": "The URL of orders-api",
       "Value": {
@@ -10,6 +22,30 @@
           "ApiEndpoint"
         ]
       }
+    },
+    "OrdersName": {
+      "Description": "The name AWS gave orders",
+      "Value": {
+        "Ref": "Orders"
+      }
+    },
+    "PriceOrderName": {
+      "Description": "The name AWS gave price-order",
+      "Value": {
+        "Ref": "PriceOrder"
+      }
+    },
+    "ReceiptsName": {
+      "Description": "The name AWS gave receipts",
+      "Value": {
+        "Ref": "Receipts"
+      }
+    },
+    "SendEmailName": {
+      "Description": "The name AWS gave send-email",
+      "Value": {
+        "Ref": "SendEmail"
+      }
     }
   },
   "Resources": {
@@ -17,13 +53,24 @@
       "Properties": {
         "Code": "../functions/audit",
         "Handler": "index.handler",
+        "MemorySize": 128,
         "Role": {
           "Fn::GetAtt": [
             "AuditRole",
             "Arn"
           ]
         },
-        "Runtime": "nodejs22.x",
+        "Runtime": "nodejs24.x",
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "audit"
+          },
+          {
+            "Key": "service",
+            "Value": "orders"
+          }
+        ],
         "Timeout": 10
       },
       "Type": "AWS::Lambda::Function"
@@ -107,13 +154,24 @@
           }
         },
         "Handler": "index.handler",
+        "MemorySize": 128,
         "Role": {
           "Fn::GetAtt": [
             "CreateOrderRole",
             "Arn"
           ]
         },
-        "Runtime": "nodejs22.x",
+        "Runtime": "nodejs24.x",
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "create-order"
+          },
+          {
+            "Key": "service",
+            "Value": "orders"
+          }
+        ],
         "Timeout": 10
       },
       "Type": "AWS::Lambda::Function"
@@ -265,13 +323,33 @@
           },
           "maxReceiveCount": 5
         },
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "emails"
+          },
+          {
+            "Key": "service",
+            "Value": "orders"
+          }
+        ],
         "VisibilityTimeout": 60
       },
       "Type": "AWS::SQS::Queue"
     },
     "EmailsDlq": {
       "Properties": {
-        "MessageRetentionPeriod": 1209600
+        "MessageRetentionPeriod": 1209600,
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "emails-dlq"
+          },
+          {
+            "Key": "service",
+            "Value": "orders"
+          }
+        ]
       },
       "Type": "AWS::SQS::Queue"
     },
@@ -330,6 +408,18 @@
       "Type": "AWS::Lambda::EventSourceMapping"
     },
     "OrderEvents": {
+      "Properties": {
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "order-events"
+          },
+          {
+            "Key": "service",
+            "Value": "orders"
+          }
+        ]
+      },
       "Type": "AWS::SNS::Topic"
     },
     "OrderEventsToAudit": {
@@ -383,6 +473,16 @@
             "AttributeName": "id",
             "KeyType": "HASH"
           }
+        ],
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "orders"
+          },
+          {
+            "Key": "service",
+            "Value": "orders"
+          }
         ]
       },
       "Type": "AWS::DynamoDB::Table",
@@ -392,6 +492,10 @@
       "Properties": {
         "Name": "orders-api",
         "ProtocolType": "HTTP",
+        "Tags": {
+          "Name": "orders-api",
+          "service": "orders"
+        },
         "Target": {
           "Fn::GetAtt": [
             "CreateOrder",
@@ -403,7 +507,17 @@
     },
     "OrdersBus": {
       "Properties": {
-        "Name": "orders-bus"
+        "Name": "orders-bus",
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "orders-bus"
+          },
+          {
+            "Key": "service",
+            "Value": "orders"
+          }
+        ]
       },
       "Type": "AWS::Events::EventBus"
     },
@@ -443,13 +557,24 @@
           }
         },
         "Handler": "index.handler",
+        "MemorySize": 128,
         "Role": {
           "Fn::GetAtt": [
             "PriceOrderRole",
             "Arn"
           ]
         },
-        "Runtime": "nodejs22.x",
+        "Runtime": "nodejs24.x",
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "price-order"
+          },
+          {
+            "Key": "service",
+            "Value": "orders"
+          }
+        ],
         "Timeout": 10
       },
       "Type": "AWS::Lambda::Function"
@@ -501,6 +626,18 @@
     },
     "Receipts": {
       "DeletionPolicy": "Retain",
+      "Properties": {
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "receipts"
+          },
+          {
+            "Key": "service",
+            "Value": "orders"
+          }
+        ]
+      },
       "Type": "AWS::S3::Bucket",
       "UpdateReplacePolicy": "Retain"
     },
@@ -515,13 +652,24 @@
           }
         },
         "Handler": "index.handler",
+        "MemorySize": 128,
         "Role": {
           "Fn::GetAtt": [
             "SendEmailRole",
             "Arn"
           ]
         },
-        "Runtime": "nodejs22.x",
+        "Runtime": "nodejs24.x",
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "send-email"
+          },
+          {
+            "Key": "service",
+            "Value": "orders"
+          }
+        ],
         "Timeout": 10
       },
       "Type": "AWS::Lambda::Function"

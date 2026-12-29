@@ -2,7 +2,7 @@
 //! items worth opening. Computed with the snapshot so the tray, the popover and the briefing
 //! never disagree (ADR 0004).
 
-use crate::analysis::{display_name, env_name};
+use crate::analysis::{display_name, Finding, Severity};
 use crate::insights::{Insights, Priority};
 use crate::{ArchGraph, Health, NodeId};
 use serde::{Deserialize, Serialize};
@@ -41,11 +41,13 @@ pub enum Target {
     Node(NodeId),
     /// The "Probably not needed" list.
     Cleanup,
+    /// "What needs attention", for the whole account: every item the tray counts.
+    Attention,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StatusItem {
-    /// Stable across refreshes: `{kind}:{first node}`.
+    /// Stable across refreshes: `{kind}:{first node}`, and for a metric, which one.
     pub key: String,
     pub priority: Priority,
     pub title: String,
@@ -124,34 +126,45 @@ fn key(kind: &str, first: Option<&NodeId>) -> String {
     format!("{kind}:{}", first.map(|n| n.0.as_str()).unwrap_or(""))
 }
 
-/// The status of a graph, with its findings and insights already computed.
-pub fn of(g: &ArchGraph, insights: &Insights) -> AccountStatus {
+/// Findings that only repeat what an insight about the same component already explains.
+const SIGNALS: [&str; 2] = ["alarm", "metric_alert"];
+
+fn priority_of(s: Severity) -> Priority {
+    match s {
+        Severity::High => Priority::High,
+        Severity::Medium => Priority::Medium,
+        Severity::Low => Priority::Low,
+    }
+}
+
+/// The status of a graph: the same items "What needs attention" lists for the whole account, its
+/// insights and then its findings, in the same order.
+pub fn of(g: &ArchGraph, insights: &Insights, findings: &[Finding]) -> AccountStatus {
     // Every insight names a flow or a resource; one that named neither would open nothing.
     let mut items: Vec<StatusItem> = insights
         .insights
         .iter()
         .filter_map(|x| {
+            // What limits a component is said, with what to do, in its own panel; the rest that names a flow, in the flow's.
             let open = match (&x.flow, x.nodes.first()) {
-                (Some(f), _) => Target::Flow(f.clone()),
-                (None, Some(n)) => Target::Node(n.clone()),
-                (None, None) => return None,
+                (Some(f), n) if x.kind != "bottleneck" || n.is_none() => Target::Flow(f.clone()),
+                (_, Some(n)) => Target::Node(n.clone()),
+                (_, None) => return None,
             };
             Some(StatusItem { key: key(&x.kind, x.nodes.first()), priority: x.priority, title: x.title.clone(), open })
         })
         .collect();
 
-    // A firing alarm in production is "act now" even when no flow explains it yet.
-    let covered: Vec<&NodeId> = insights.insights.iter().filter(|x| x.priority == Priority::High).flat_map(|x| &x.nodes).collect();
-    for n in g.nodes().filter(|n| n.health == Health::Alarm) {
-        let prod = n.env.as_ref().is_some_and(|e| env_name(&e.value) == "prod");
-        if prod && !covered.contains(&&n.id) {
-            items.push(StatusItem {
-                key: key("alarm", Some(&n.id)),
-                priority: Priority::High,
-                title: format!("Alarm firing on {}", display_name(n)),
-                open: Target::Node(n.id.clone()),
-            });
-        }
+    // An alarm or a metric is explained by an insight on the same component at least as urgent.
+    let explained = |f: &Finding| {
+        SIGNALS.contains(&f.rule.as_str())
+            && insights.insights.iter().any(|x| x.priority <= priority_of(f.severity) && x.nodes.contains(&f.node))
+    };
+    for f in findings.iter().filter(|f| !explained(f)) {
+        let Some(n) = g.node(&f.node) else { continue };
+        let title =
+            if f.rule == "alarm" { format!("Alarm firing on {}", display_name(n)) } else { format!("{}: {}", display_name(n), f.title) };
+        items.push(StatusItem { key: f.key(), priority: priority_of(f.severity), title, open: Target::Node(f.node.clone()) });
     }
     items.sort_by_key(|i| i.priority); // stable: briefing order within a priority
 
@@ -163,8 +176,10 @@ pub fn of(g: &ArchGraph, insights: &Insights) -> AccountStatus {
     let (level, headline) = match (counts.act_now, counts.plan_for_it) {
         (h, 0) if h > 0 => (Level::ActNow, format!("{h} to act on now")),
         (h, m) if h > 0 => (Level::ActNow, format!("{h} to act on now, {m} to plan for")),
+        // "Nothing urgent" would be a guess, too.
+        (_, m) if !measured && m > 0 => (Level::NotMeasured, format!("{m} to plan for")),
+        _ if !measured => (Level::NotMeasured, "Scan with alarms, metrics and traces on to see errors and load".to_string()),
         (_, m) if m > 0 => (Level::PlanForIt, format!("Nothing urgent, {m} to plan for")),
-        _ if !measured => (Level::NotMeasured, "Health not read".to_string()),
         _ => (Level::AllClear, "Nothing needs attention".to_string()),
     };
 
@@ -246,17 +261,35 @@ mod tests {
     }
 
     #[test]
+    fn what_reaches_its_limit_opens_its_own_panel_and_errors_the_flow_they_are_in() {
+        let snap = demo();
+        let opens = |kind: &str| {
+            let on_a_flow = snap.insights.insights.iter().find(|x| x.kind == kind && x.flow.is_some()).unwrap();
+            let items = snap.status.as_ref().unwrap().items.iter();
+            (items.clone().find(|i| i.title == on_a_flow.title).unwrap().open.clone(), on_a_flow.clone())
+        };
+        let (open, limit) = opens("bottleneck");
+        assert_eq!(open, Target::Node(limit.nodes[0].clone()));
+        let (open, errors) = opens("error_origin");
+        assert_eq!(open, Target::Flow(errors.flow.unwrap()));
+    }
+
+    #[test]
     fn demo_reads_act_now_with_the_briefing_items_in_order() {
         let snap = demo();
         let s = snap.status.clone().expect("status computed with the snapshot");
         assert_eq!(s.level, Level::ActNow);
-        // What checkout's callers see and what fails in its background are the two things to act on;
-        // the limits (1.25× and 1.47× away) are to plan for.
-        assert_eq!(s.headline, "2 to act on now, 4 to plan for");
+        // What checkout's callers see, what fails in its background, and three findings of how it is set up
+        // (a role that can do anything, a secret in plain text, dev reaching prod); the limits are to plan for.
+        assert_eq!(s.headline, "5 to act on now, 6 to plan for");
         let top: Vec<&str> = s.top().iter().map(|i| i.title.as_str()).collect();
         assert_eq!(
             top,
-            ["Errors start at checkout-api", "In the background, errors start at InvoiceProcessor", "checkout-orders-db saturates first"]
+            [
+                "Errors start at checkout-api",
+                "In the background, errors start at InvoiceProcessor",
+                "ci-deploy-2023: Role with full access to everything"
+            ]
         );
         let checkout = snap.insights.flows.iter().find(|f| f.name == "Web requests to checkout").unwrap();
         assert_eq!(s.top()[0].open, Target::Flow(checkout.id.clone()), "opens the flow it happens in");
@@ -280,34 +313,71 @@ mod tests {
         infer(&mut g);
         let mut ins = crate::insights::analyze(&g);
         ins.insights.retain(|x| x.priority != Priority::High);
-        // Alarms in prod are act-now items of their own; silence them for this case.
-        for n in g.nodes_mut() {
-            n.health = Health::Ok;
-        }
-        let s = of(&g, &ins);
+        let s = of(&g, &ins, &[]);
         assert_eq!(s.level, Level::PlanForIt);
         assert!(s.headline.starts_with("Nothing urgent, "), "{}", s.headline);
 
         ins.insights.retain(|x| x.priority == Priority::Low);
-        assert_eq!(of(&g, &ins).level, Level::AllClear);
-        assert_eq!(of(&g, &ins).headline, "Nothing needs attention");
+        assert_eq!(of(&g, &ins, &[]).level, Level::AllClear);
+        assert_eq!(of(&g, &ins, &[]).headline, "Nothing needs attention");
 
         for n in g.nodes_mut() {
             n.health = Health::Unknown;
             n.attrs.as_object_mut().map(|a| a.remove("metrics"));
         }
-        assert_eq!(of(&g, &ins).level, Level::NotMeasured);
+        assert_eq!(of(&g, &ins, &[]).level, Level::NotMeasured);
+        // What is known from the configuration is still to plan for; whether anything is urgent isn't known.
+        let secret = finding("search-indexer", "secret_rotation", Severity::Medium, &g);
+        let s = of(&g, &ins, &[secret]);
+        assert_eq!((s.level, s.headline.as_str()), (Level::NotMeasured, "1 to plan for"));
+        assert_eq!(s.line(), "Health not read: 1 to plan for");
+    }
+
+    fn finding(name: &str, rule: &str, severity: Severity, g: &ArchGraph) -> Finding {
+        let node = g.nodes().find(|n| n.name == name).map(|n| n.id.clone()).unwrap_or_else(|| panic!("no {name}"));
+        Finding { node, rule: rule.into(), severity, title: "Alarm firing".into(), detail: String::new() }
+    }
+
+    fn insight(kind: &str, priority: Priority, node: &NodeId) -> crate::insights::Insight {
+        let mut x = demo().insights.insights[0].clone();
+        (x.kind, x.priority, x.flow, x.nodes) = (kind.into(), priority, None, vec![node.clone()]);
+        x
     }
 
     #[test]
-    fn a_prod_alarm_outside_every_insight_is_act_now() {
+    fn an_alarm_is_explained_only_by_something_as_urgent() {
         let mut g = demo_graph();
         infer(&mut g);
-        let ins = crate::insights::analyze(&g);
-        let id = g.nodes().find(|n| n.name == "search-indexer").map(|n| n.id.clone()).expect("demo has search-indexer");
-        g.node_mut(&id).unwrap().health = Health::Alarm;
-        let s = of(&g, &ins);
-        assert!(s.items.iter().any(|i| i.key == format!("alarm:{}", id.0) && i.priority == Priority::High), "{:?}", s.items);
+        let alarm = finding("search-indexer", "alarm", Severity::High, &g);
+        let mut ins = crate::insights::analyze(&g);
+        ins.insights = vec![insight("bottleneck", Priority::Low, &alarm.node)];
+        let s = of(&g, &ins, std::slice::from_ref(&alarm));
+        assert_eq!((s.level, s.items[0].title.as_str()), (Level::ActNow, "Alarm firing on search-indexer"));
+        ins.insights = vec![insight("error_origin", Priority::High, &alarm.node)];
+        assert_eq!(of(&g, &ins, &[alarm]).counts.act_now, 1, "said once");
+    }
+
+    #[test]
+    fn an_alarm_outside_every_insight_is_act_now_unless_it_is_known_not_to_be_production() {
+        let alarm_on = |env: Option<&str>| {
+            let mut g = demo_graph();
+            infer(&mut g);
+            let id = g.nodes().find(|n| n.name == "search-indexer").map(|n| n.id.clone()).expect("demo has search-indexer");
+            let n = g.node_mut(&id).unwrap();
+            n.health = Health::Alarm;
+            n.env = env.and_then(|e| {
+                n.env.clone().map(|known| crate::Inferred {
+                    value: if e == "dev" { crate::Environment::Dev } else { crate::Environment::Prod },
+                    ..known
+                })
+            });
+            let s = of(&g, &crate::insights::analyze(&g), &crate::analysis::findings(&g, chrono::Utc::now()));
+            s.items.into_iter().find(|i| i.key == format!("alarm:{}", id.0)).expect("the alarm is an item").priority
+        };
+        assert_eq!(alarm_on(Some("prod")), Priority::High);
+        // An account with no environments: nothing says it isn't production.
+        assert_eq!(alarm_on(None), Priority::High);
+        assert_eq!(alarm_on(Some("dev")), Priority::Medium);
         // An alarm already explained by an act-now item adds nothing.
         let s0 = demo().status.unwrap();
         assert!(!s0.items.iter().any(|i| i.key.starts_with("alarm:") && i.title.contains("InvoiceProcessor")), "{:?}", s0.items);

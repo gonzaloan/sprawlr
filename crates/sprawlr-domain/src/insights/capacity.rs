@@ -38,7 +38,7 @@ pub fn capacity(g: &ArchGraph) -> Vec<Capacity> {
                     node: n.id.clone(),
                     utilization: c / limit,
                     headroom: limit / c,
-                    basis: format!("about {c:.1} concurrent executions at the busiest hour"),
+                    basis: about(c, "concurrent executions"),
                     limit: if attr_f64(n, "reserved_concurrency").is_some() {
                         format!("{limit:.0} reserved")
                     } else {
@@ -52,7 +52,7 @@ pub fn capacity(g: &ArchGraph) -> Vec<Capacity> {
                     node: n.id.clone(),
                     utilization: rps / APIGW_ACCOUNT_RPS,
                     headroom: APIGW_ACCOUNT_RPS / rps,
-                    basis: format!("{rps:.1} requests per second at the busiest hour"),
+                    basis: about(rps, "requests per second"),
                     limit: "10,000 rps account throttle, shared".into(),
                 }
             }),
@@ -69,6 +69,15 @@ pub fn capacity(g: &ArchGraph) -> Vec<Capacity> {
     }
     out.sort_by(|a, b| a.headroom.total_cmp(&b.headroom));
     out
+}
+
+/// A load as people say it: "about 2.3 requests per second at the busiest hour".
+pub(super) fn about(load: f64, of: &str) -> String {
+    if load < 0.1 {
+        format!("less than 0.1 {of} at the busiest hour")
+    } else {
+        format!("about {load:.1} {of} at the busiest hour")
+    }
 }
 
 /// Headroom rounded down (the safe reading): two decimals below 2×, one above. Mirrors the app.

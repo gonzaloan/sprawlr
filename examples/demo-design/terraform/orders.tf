@@ -3,7 +3,11 @@
 resource "awscc_apigatewayv2_api" "orders_api" {
   name          = "orders-api"
   protocol_type = "HTTP"
-  target        = awscc_lambda_function.create_order.arn
+  tags = {
+    "Name"    = "orders-api"
+    "service" = "orders"
+  }
+  target = awscc_lambda_function.create_order.arn
 }
 
 resource "awscc_iam_role" "create_order_role" {
@@ -72,9 +76,20 @@ resource "awscc_lambda_function" "create_order" {
       "RECEIPTS_BUCKET"        = awscc_s3_bucket.receipts.bucket_name
     }
   }
-  handler = "index.handler"
-  role    = awscc_iam_role.create_order_role.arn
-  runtime = "nodejs22.x"
+  handler     = "index.handler"
+  memory_size = 128
+  role        = awscc_iam_role.create_order_role.arn
+  runtime     = "nodejs24.x"
+  tags = [
+    {
+      key   = "Name"
+      value = "create-order"
+    },
+    {
+      key   = "service"
+      value = "orders"
+    },
+  ]
   timeout = 10
 }
 
@@ -119,9 +134,20 @@ resource "awscc_lambda_function" "price_order" {
       "ORDERS_TABLE" = awscc_dynamodb_table.orders.table_name
     }
   }
-  handler = "index.handler"
-  role    = awscc_iam_role.price_order_role.arn
-  runtime = "nodejs22.x"
+  handler     = "index.handler"
+  memory_size = 128
+  role        = awscc_iam_role.price_order_role.arn
+  runtime     = "nodejs24.x"
+  tags = [
+    {
+      key   = "Name"
+      value = "price-order"
+    },
+    {
+      key   = "service"
+      value = "orders"
+    },
+  ]
   timeout = 10
 }
 
@@ -139,12 +165,42 @@ resource "awscc_dynamodb_table" "orders" {
       "KeyType"       = "HASH"
     },
   ])
+  tags = [
+    {
+      key   = "Name"
+      value = "orders"
+    },
+    {
+      key   = "service"
+      value = "orders"
+    },
+  ]
 }
 
 resource "awscc_s3_bucket" "receipts" {
+  tags = [
+    {
+      key   = "Name"
+      value = "receipts"
+    },
+    {
+      key   = "service"
+      value = "orders"
+    },
+  ]
 }
 
 resource "awscc_sns_topic" "order_events" {
+  tags = [
+    {
+      key   = "Name"
+      value = "order-events"
+    },
+    {
+      key   = "service"
+      value = "orders"
+    },
+  ]
 }
 
 resource "awscc_sqs_queue" "emails" {
@@ -152,6 +208,16 @@ resource "awscc_sqs_queue" "emails" {
     "deadLetterTargetArn" = awscc_sqs_queue.emails_dlq.arn
     "maxReceiveCount"     = 5
   })
+  tags = [
+    {
+      key   = "Name"
+      value = "emails"
+    },
+    {
+      key   = "service"
+      value = "orders"
+    },
+  ]
   visibility_timeout = 60
 }
 
@@ -201,14 +267,35 @@ resource "awscc_lambda_function" "send_email" {
       "RECEIPTS_BUCKET" = awscc_s3_bucket.receipts.bucket_name
     }
   }
-  handler = "index.handler"
-  role    = awscc_iam_role.send_email_role.arn
-  runtime = "nodejs22.x"
+  handler     = "index.handler"
+  memory_size = 128
+  role        = awscc_iam_role.send_email_role.arn
+  runtime     = "nodejs24.x"
+  tags = [
+    {
+      key   = "Name"
+      value = "send-email"
+    },
+    {
+      key   = "service"
+      value = "orders"
+    },
+  ]
   timeout = 10
 }
 
 resource "awscc_events_event_bus" "orders_bus" {
   name = "orders-bus"
+  tags = [
+    {
+      key   = "Name"
+      value = "orders-bus"
+    },
+    {
+      key   = "service"
+      value = "orders"
+    },
+  ]
 }
 
 resource "awscc_iam_role" "audit_role" {
@@ -232,9 +319,20 @@ resource "awscc_lambda_function" "audit" {
     s3_bucket = aws_s3_object.audit.bucket
     s3_key    = aws_s3_object.audit.key
   }
-  handler = "index.handler"
-  role    = awscc_iam_role.audit_role.arn
-  runtime = "nodejs22.x"
+  handler     = "index.handler"
+  memory_size = 128
+  role        = awscc_iam_role.audit_role.arn
+  runtime     = "nodejs24.x"
+  tags = [
+    {
+      key   = "Name"
+      value = "audit"
+    },
+    {
+      key   = "service"
+      value = "orders"
+    },
+  ]
   timeout = 10
 }
 
@@ -266,6 +364,16 @@ resource "awscc_lambda_permission" "audit_from_order_events" {
 
 resource "awscc_sqs_queue" "emails_dlq" {
   message_retention_period = 1209600
+  tags = [
+    {
+      key   = "Name"
+      value = "emails-dlq"
+    },
+    {
+      key   = "service"
+      value = "orders"
+    },
+  ]
 }
 
 resource "awscc_lambda_event_source_mapping" "emails_to_send_email" {

@@ -4,15 +4,15 @@ interface Props {
   ix: Index;
   id: string;
   onSelect: (id: string) => void;
-  /** Open how sprawlr knows a connection: the same panel a click on its line opens, reachable by keyboard. */
-  onWhy: (e: ArchEdge) => void;
+  /** Opens how sprawlr knows a connection: the same panel a click on its line opens, reachable by keyboard. Null when it has no line. */
+  whyOf: (e: ArchEdge) => (() => void) | null;
 }
 
 /**
  * Its lines, folded, each as the diagram says it and in the direction it is drawn. What only IAM
  * allows, and the diagram leaves out, is listed and counted apart: allowed is not used.
  */
-export function Talks({ ix, id, onSelect, onWhy }: Props) {
+export function Talks({ ix, id, onSelect, whyOf }: Props) {
   const name = (t: Talk) => withEnv(ix.byId.get(t.other) ? displayName(ix.byId.get(t.other)!) : t.other, t.env);
   const { into, out, allowed } = talksOf(ix, id);
   const list = (title: string, talks: Talk[], apart = false) =>
@@ -36,9 +36,16 @@ export function Talks({ ix, id, onSelect, onWhy }: Props) {
                 </span>
                 {!apart && strength(t.edge) === "permitted" && <span className="chip chip--permitted">Allowed by IAM</span>}
               </button>
-              <button className="linkish small conn__why" onClick={() => onWhy(t.edge)}>
-                How sprawlr knows
-              </button>
+              {whyOf(t.edge) && (
+                <button
+                  className="linkish small conn__why"
+                  onClick={whyOf(t.edge)!}
+                  aria-label={`How sprawlr knows ${t.way === "in" ? `${name(t)} ${t.verb} it` : `it ${t.verb} ${name(t)}`}`}
+                  title="How sprawlr knows"
+                >
+                  Evidence
+                </button>
+              )}
             </li>
           ))}
         </ul>

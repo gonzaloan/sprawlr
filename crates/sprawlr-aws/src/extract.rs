@@ -444,6 +444,17 @@ fn rds_instance(ctx: &ScanContext, ident: &str, p: &Value, lk: &Lookup) -> Extra
     Extracted { node: Some(n), links }
 }
 
+/// What a table finds its items by (`HASH`), or orders them by (`RANGE`): the attribute's name and type, never its values.
+fn table_key(p: &Value, role: &str) -> Option<Value> {
+    let list = |k: &str| p.get(k).and_then(Value::as_array).cloned().unwrap_or_default();
+    let name = list("KeySchema").iter().find(|k| s(k, "KeyType") == Some(role)).and_then(|k| s(k, "AttributeName").map(String::from))?;
+    let kind = list("AttributeDefinitions")
+        .iter()
+        .find(|a| s(a, "AttributeName") == Some(&name))
+        .and_then(|a| s(a, "AttributeType").map(String::from))?;
+    Some(json!({ "name": name, "type": kind }))
+}
+
 fn dynamo(ctx: &ScanContext, ident: &str, p: &Value) -> Extracted {
     let name = s(p, "TableName").unwrap_or(ident);
     let arn = s(p, "Arn").map(String::from).unwrap_or_else(|| ctx.arn("dynamodb", &format!("table/{name}")).0);
@@ -455,6 +466,11 @@ fn dynamo(ctx: &ScanContext, ident: &str, p: &Value) -> Extracted {
         "encrypted_with_cmk": p.pointer("/SSESpecification/KMSMasterKeyId").is_some(),
         "stream": p.pointer("/StreamSpecification/StreamViewType"),
     });
+    for (attr, role) in [("key", "HASH"), ("sort_key", "RANGE")] {
+        if let Some(key) = table_key(p, role) {
+            n.attrs[attr] = key;
+        }
+    }
     let links =
         kms(ctx, &arn, p.pointer("/SSESpecification/KMSMasterKeyId").and_then(|v| v.as_str()), "dynamodb:sse").into_iter().collect();
     Extracted { node: Some(n), links }
@@ -1020,6 +1036,24 @@ mod tests {
         assert_eq!(e.node.unwrap().name, "shop.example.com");
         assert_eq!(e.links.len(), 2);
         assert_eq!(e.links[1].to, Ref::External("assets.s3.us-east-1.amazonaws.com".into()));
+    }
+
+    #[test]
+    fn a_table_says_what_it_finds_its_items_by() {
+        let attrs = |p: Value| extract(&ctx(), "AWS::DynamoDB::Table", "orders", &p, &Lookup::default()).node.unwrap().attrs;
+        let ordered = attrs(json!({
+            "TableName": "orders",
+            "KeySchema": [{"AttributeName": "customerId", "KeyType": "HASH"}, {"AttributeName": "placedAt", "KeyType": "RANGE"}],
+            "AttributeDefinitions": [
+                {"AttributeName": "status", "AttributeType": "S"},
+                {"AttributeName": "placedAt", "AttributeType": "N"},
+                {"AttributeName": "customerId", "AttributeType": "S"}
+            ]
+        }));
+        assert_eq!(ordered["key"], json!({"name": "customerId", "type": "S"}));
+        assert_eq!(ordered["sort_key"], json!({"name": "placedAt", "type": "N"}));
+        let unread = attrs(json!({"TableName": "orders"}));
+        assert!(unread.get("key").is_none() && unread.get("sort_key").is_none(), "not read isn't said");
     }
 
     #[test]

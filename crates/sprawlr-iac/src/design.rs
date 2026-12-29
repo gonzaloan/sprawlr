@@ -7,10 +7,12 @@
 //! `check` and `supported` are mirrored by `app/src/domain/design.ts`, so the panel refuses what
 //! the generator would; `tests/design-checks.json` holds the cases both must answer alike.
 
-use crate::model::{CodeFile, STARTERS};
+use crate::model::CodeFile;
 use crate::naming;
 use crate::plan::{slug, Attr, Export, Origin, Output, Planned, Reference, Val};
 use crate::schema::Shape;
+use crate::settings::{KeyAttribute, Settings, TIMEOUT_SECONDS};
+use crate::starter::{self, Starter};
 use crate::{cloudformation, terraform};
 use serde::{Deserialize, Serialize};
 use serde_json::Number;
@@ -48,6 +50,8 @@ pub struct Component {
     pub id: String,
     pub kind: Kind,
     pub name: String,
+    #[serde(default, skip_serializing_if = "Settings::is_empty")]
+    pub settings: Settings,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -107,6 +111,7 @@ pub fn check(design: &Design) -> Result<(), String> {
         if !names.insert(code_name(&c.name)) {
             return Err(format!("Two components are named {}: each needs its own name.", c.name));
         }
+        c.settings.check(&c.name)?;
     }
     let kind: HashMap<&str, Kind> = design.components.iter().map(|c| (c.id.as_str(), c.kind)).collect();
     let mut drawn = BTreeSet::new();
@@ -263,19 +268,21 @@ fn is_region(r: &str) -> bool {
 }
 
 /// What the drawing doesn't say, chosen for the person and listed in the README.
-const RUNTIME: &str = "nodejs22.x";
-const RUNTIME_SAID: &str = "Node.js 22";
-const TIMEOUT_SECONDS: u64 = 10;
 const BATCH_SIZE: u64 = 10;
-/// AWS: a queue a function takes from hides a message at least six times the function's timeout.
-const VISIBILITY_SECONDS: u64 = 6 * TIMEOUT_SECONDS;
+/// AWS: a queue a function takes from hides a message at least this many times the function's timeout.
+const VISIBILITY_TIMEOUTS: u64 = 6;
 /// Tries before a message moves to its dead-letter queue: AWS suggests at least 5 for a function.
 const MAX_RECEIVES: u64 = 5;
 /// How long a dead-letter queue keeps a message: the longest AWS allows, 14 days.
 const DLQ_RETENTION_SECONDS: u64 = 14 * 24 * 60 * 60;
-const TABLE_KEY: &str = "id";
 /// The variable a function sets as the `Source` of the events it publishes to a bus.
 const EVENT_SOURCE: &str = "EVENT_SOURCE";
+
+/// How a function asks a table for an item: "by its key `customerId` and `placedAt`".
+fn found_by(table: &Settings) -> String {
+    let sort = table.sort_key.as_ref().map_or(String::new(), |k| format!(" and `{}`", k.name));
+    format!("by its key `{}`{sort}", table.key().name)
+}
 
 fn basic_logs(region: &str) -> String {
     format!("arn:{}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole", naming::partition(region))
@@ -299,10 +306,9 @@ fn policy(statements: Vec<Val>) -> Val {
 }
 
 /// `ORDERS_TABLE`: what a function's code reads to find what it talks to. The suffix doesn't
-/// repeat what the name already says (`emails-queue` → `EMAILS_QUEUE_URL`).
+/// repeat what the name already says (`emails-queue` → `EMAILS_QUEUE_URL`, `OrdersTable` → `ORDERS_TABLE`).
 fn variable(name: &str, suffix: &str) -> String {
-    let upper: String = name.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_uppercase() } else { '_' }).collect();
-    let base = upper.trim_matches('_');
+    let base = naming::variable_name(name);
     let words: Vec<&str> = suffix.split('_').collect();
     let said = (1..=words.len())
         .rev()
@@ -313,7 +319,7 @@ fn variable(name: &str, suffix: &str) -> String {
         .unwrap_or(0);
     let rest = words[said..].join("_");
     if rest.is_empty() {
-        base.to_string()
+        base
     } else {
         format!("{base}_{rest}")
     }
@@ -429,21 +435,55 @@ impl Builder<'_> {
         (2..).map(|i| format!("{base}-{i}")).find(|n| !taken(n)).unwrap_or_default()
     }
 
-    /// What a queue fails to deliver goes to a dead-letter queue of its own (its redrive policy),
-    /// and a message stays hidden while the function runs (its visibility timeout), so it isn't handed out twice.
+    /// What a queue fails to deliver goes to a dead-letter queue of its own (its redrive policy).
     fn add_dead_letter_queue(&mut self, queue: usize, queue_name: &str) {
         let connection_reason =
             self.reason.replace(format!("What {queue_name} fails to deliver {MAX_RECEIVES} times is kept here for 14 days"));
         let name = self.free_name(&format!("{queue_name}-dlq"));
         let dlq = self.add(&name, "AWS::SQS::Queue", vec![("MessageRetentionPeriod", num(DLQ_RETENTION_SECONDS))]);
         self.reason = connection_reason;
+        self.tag(dlq, &name);
         let target = self.arn(dlq);
-        self.set(queue, "VisibilityTimeout", num(VISIBILITY_SECONDS));
         self.set(queue, "RedrivePolicy", obj(Shape::Json, vec![("deadLetterTargetArn", target), ("maxReceiveCount", num(MAX_RECEIVES))]));
     }
 
     fn set(&mut self, at: usize, property: &str, v: Val) {
         self.export.resources[at].properties.insert(property.to_string(), v);
+    }
+
+    /// The queue hides a message while any function it delivers to runs, so it isn't handed out twice.
+    fn wait_out(&mut self, queue: usize, queue_id: &str) {
+        let slowest = deliveries(self.design, queue_id)
+            .into_iter()
+            .filter_map(|id| self.design.components.iter().find(|c| c.id == id))
+            .map(|c| c.settings.timeout_s())
+            .max()
+            .unwrap_or(TIMEOUT_SECONDS);
+        self.set(queue, "VisibilityTimeout", num(VISIBILITY_TIMEOUTS * slowest));
+    }
+
+    /// How a component drawn is found in the account: AWS makes up most names, and sprawlr groups by `service`.
+    fn tag(&mut self, at: usize, name: &str) {
+        let tags = [("Name", name), ("service", self.design.name.as_str())];
+        let value = if self.export.resources[at].type_name == "AWS::ApiGatewayV2::Api" {
+            Val::Obj(Shape::Map, tags.iter().map(|(k, v)| (k.to_string(), s(v))).collect())
+        } else {
+            Val::List(tags.iter().map(|(k, v)| obj(Shape::Attrs, vec![("Key", s(k)), ("Value", s(v))])).collect())
+        };
+        self.set(at, "Tags", value);
+    }
+
+    /// What the code reports once deployed: how to reach a component, by the attribute that says it.
+    fn report(&mut self, target: usize, name: &str, what: &str, says: &str, attr: Attr) {
+        let label = format!("{name} {what}");
+        let taken: BTreeSet<String> = self.export.outputs.iter().map(|o| o.tf_name.clone()).collect();
+        let taken_ids: BTreeSet<String> = self.export.outputs.iter().map(|o| o.logical_id.to_ascii_lowercase()).collect();
+        self.export.outputs.push(Output {
+            tf_name: naming::unique(naming::terraform_name(&label, what), &mut taken.clone(), "_"),
+            logical_id: naming::unique(naming::logical_id(&label, "Output"), &mut taken_ids.clone(), ""),
+            description: format!("{says} {name}"),
+            value: Reference { target, attr, literal: name.to_string() },
+        });
     }
 
     /// A service may invoke the function, from this source only (no confused deputy).
@@ -510,9 +550,10 @@ fn build(design: &Design, date: &str) -> Built {
                     &c.name,
                     "AWS::Lambda::Function",
                     vec![
-                        ("Runtime", s(RUNTIME)),
+                        ("Runtime", s(c.settings.runtime())),
                         ("Handler", s("index.handler")),
-                        ("Timeout", num(TIMEOUT_SECONDS)),
+                        ("MemorySize", num(c.settings.memory_mb())),
+                        ("Timeout", num(c.settings.timeout_s())),
                         ("Code", Val::Package(c.name.clone())),
                         ("Role", arn),
                     ],
@@ -523,31 +564,50 @@ fn build(design: &Design, date: &str) -> Built {
             Kind::SqsQueue => b.add(&c.name, "AWS::SQS::Queue", vec![]),
             Kind::SnsTopic => b.add(&c.name, "AWS::SNS::Topic", vec![]),
             Kind::EventBus => b.add(&c.name, "AWS::Events::EventBus", vec![("Name", s(&c.name))]),
-            Kind::DynamoTable => b.add(
-                &c.name,
-                "AWS::DynamoDB::Table",
-                vec![
-                    ("BillingMode", s("PAY_PER_REQUEST")),
-                    (
-                        "AttributeDefinitions",
-                        Val::List(vec![obj(Shape::Attrs, vec![("AttributeName", s(TABLE_KEY)), ("AttributeType", s("S"))])]),
-                    ),
-                    ("KeySchema", Val::List(vec![obj(Shape::Attrs, vec![("AttributeName", s(TABLE_KEY)), ("KeyType", s("HASH"))])])),
-                ],
-            ),
+            Kind::DynamoTable => {
+                let key = c.settings.key();
+                let by: Vec<_> = std::iter::once((&key, "HASH")).chain(c.settings.sort_key.iter().map(|k| (k, "RANGE"))).collect();
+                let attribute =
+                    |k: &KeyAttribute, what, value: &str| obj(Shape::Attrs, vec![("AttributeName", s(&k.name)), (what, s(value))]);
+                let table = b.add(
+                    &c.name,
+                    "AWS::DynamoDB::Table",
+                    vec![
+                        ("BillingMode", s("PAY_PER_REQUEST")),
+                        ("AttributeDefinitions", Val::List(by.iter().map(|(k, _)| attribute(k, "AttributeType", &k.kind)).collect())),
+                        ("KeySchema", Val::List(by.iter().map(|(k, role)| attribute(k, "KeyType", role)).collect())),
+                    ],
+                );
+                if c.settings.recovery {
+                    let on = obj(Shape::Attrs, vec![("PointInTimeRecoveryEnabled", Val::Bool(true))]);
+                    b.set(table, "PointInTimeRecoverySpecification", on);
+                }
+                table
+            }
             // Bucket names are global: AWS picks one, and the function finds it in its variable.
-            Kind::S3Bucket => b.add(&c.name, "AWS::S3::Bucket", vec![]),
+            Kind::S3Bucket => {
+                let bucket = b.add(&c.name, "AWS::S3::Bucket", vec![]);
+                if c.settings.recovery {
+                    b.set(bucket, "VersioningConfiguration", obj(Shape::Attrs, vec![("Status", s("Enabled"))]));
+                }
+                bucket
+            }
         };
         b.at.insert(c.id.clone(), i);
-        if c.kind == Kind::HttpApi {
-            let url = format!("{} url", c.name);
-            b.export.outputs.push(Output {
-                tf_name: naming::terraform_name(&url, "api_url"),
-                logical_id: naming::logical_id(&url, "ApiUrl"),
-                description: format!("The URL of {}", c.name),
-                value: Reference { target: i, attr: Attr::ReadOnly("ApiEndpoint".into()), literal: c.name.clone() },
-            });
-        }
+        b.tag(i, &c.name);
+    }
+    // The URLs first: what is opened once it is deployed.
+    for c in design.components.iter().filter(|c| c.kind == Kind::HttpApi) {
+        b.report(b.at[&c.id], &c.name, "url", "The URL of", Attr::ReadOnly("ApiEndpoint".into()));
+    }
+    for c in &design.components {
+        let property = match c.kind {
+            Kind::LambdaFunction => "FunctionName",
+            Kind::DynamoTable => "TableName",
+            Kind::S3Bucket => "BucketName",
+            _ => continue,
+        };
+        b.report(b.at[&c.id], &c.name, "name", "The name AWS gave", Attr::Primary(property.into()));
     }
 
     // What each connection implies.
@@ -628,9 +688,13 @@ fn build(design: &Design, date: &str) -> Built {
                     _ => ("BUS", b.reference(to, Attr::Primary("Name".into())), vec!["events:PutEvents"], b.arn(to)),
                 };
                 let on = if to_kind == Kind::S3Bucket { format!("the objects in {to_name}") } else { to_name.clone() };
+                let says = match design.components.iter().find(|c| c.id == conn.to) {
+                    Some(table) if to_kind == Kind::DynamoTable => format!("{to_name}, {}", found_by(&table.settings)),
+                    _ => to_name.clone(),
+                };
                 let list = needs.entry(conn.from.clone()).or_default();
                 list.push(Needs {
-                    variable: Some(Variable { key: variable(&to_name, suffix), value, says: to_name.clone() }),
+                    variable: Some(Variable { key: variable(&to_name, suffix), value, says }),
                     grant: Some(Grant { actions, resource, on }),
                 });
                 // Rules take only the events of the functions drawn publishing to the bus.
@@ -648,6 +712,7 @@ fn build(design: &Design, date: &str) -> Built {
             (Kind::SqsQueue, _, _) => {
                 if dead_lettered.insert(conn.from.clone()) {
                     b.add_dead_letter_queue(from, &from_name);
+                    b.wait_out(from, &conn.from);
                 }
                 let (source, fname) = (b.arn(from), b.reference(to, Attr::Primary("FunctionName".into())));
                 b.add(
@@ -781,28 +846,45 @@ fn build(design: &Design, date: &str) -> Built {
         }
     }
 
-    let decisions = decisions(&b.export, open_rules, narrow_rules);
+    let decisions = decisions(design, &b.export, open_rules, narrow_rules);
     variables.sort();
     Built { export: b.export, why: b.why, grants, variables, decisions }
 }
 
 /// What the generator chose that the drawing doesn't say.
-fn decisions(e: &Export, open_rules: bool, narrow_rules: bool) -> Vec<String> {
+fn decisions(design: &Design, e: &Export, open_rules: bool, narrow_rules: bool) -> Vec<String> {
     let has = |t: &str| e.resources.iter().any(|r| r.type_name == t);
     let mut out = Vec::new();
     if has("AWS::Lambda::Function") {
-        out.push(format!("Functions run {RUNTIME_SAID}, with a {TIMEOUT_SECONDS}-second timeout."));
+        let unsaid = design.components.iter().any(|c| {
+            c.kind == Kind::LambdaFunction
+                && (c.settings.runtime.is_none() || c.settings.memory_mb.is_none() || c.settings.timeout_s.is_none())
+        });
+        if unsaid {
+            let d = Settings::default();
+            out.push(format!(
+                "Where the drawing doesn't say, a function runs {} with {} MB of memory and a {}-second timeout.",
+                d.runtime_said(),
+                d.memory_mb(),
+                d.timeout_s()
+            ));
+        }
     }
     if has("AWS::DynamoDB::Table") {
-        out.push(format!("Each table's key is `{TABLE_KEY}`, a string, and the table bills per request (on demand)."));
+        if design.components.iter().any(|c| c.kind == Kind::DynamoTable && c.settings.key.is_none()) {
+            out.push(format!("Where the drawing doesn't say, a table's key is {}.", Settings::default().key().said()));
+        }
+        out.push("Each table bills per request (on demand). To change its key later, AWS makes the table again, empty: settle it before the first deploy.".into());
     }
     if ["AWS::Lambda::Function", "AWS::SQS::Queue", "AWS::SNS::Topic", "AWS::DynamoDB::Table", "AWS::S3::Bucket"].iter().any(|t| has(t)) {
-        out.push("AWS names each function, queue, topic, table and bucket, so the same code deploys twice in one account (dev and prod): functions find the others in their variables.".into());
+        out.push("AWS names each function, queue, topic, table and bucket, so the same code deploys twice in one account (dev and prod): functions find the others in their variables, and you find them by their `Name` and `service` tags or in the outputs.".into());
     }
     if has("AWS::Lambda::EventSourceMapping") {
-        out.push(format!("A queue hands its function up to {BATCH_SIZE} messages at a time."));
         out.push(format!(
-            "A queue's visibility timeout is {VISIBILITY_SECONDS} seconds (six times its function's timeout, as AWS recommends), and its redrive policy moves a message to its own dead-letter queue after {MAX_RECEIVES} failed tries, where it is kept for 14 days."
+            "A queue hands its function up to {BATCH_SIZE} messages at a time: when the function fails, all of them are tried again."
+        ));
+        out.push(format!(
+            "A queue's visibility timeout is six times its function's timeout, as AWS recommends, and its redrive policy moves a message to its own dead-letter queue after {MAX_RECEIVES} failed tries, where it is kept for 14 days."
         ));
     }
     if narrow_rules {
@@ -820,7 +902,6 @@ fn decisions(e: &Export, open_rules: bool, narrow_rules: bool) -> Vec<String> {
 /// The README of a design's code: what was generated from what, what it allows, and how to deploy it.
 fn readme(design: &Design, built: &Built) -> CodeFile {
     let e = &built.export;
-    let group = slug(&design.name);
     let mut s = format!("# Code for {}\n\n", design.name);
     let _ = writeln!(
         s,
@@ -829,15 +910,30 @@ fn readme(design: &Design, built: &Built) -> CodeFile {
         e.resources.len(),
         design.region
     );
-    s.push_str("## What the drawing became\n\n| Resource | Type | Why |\n|---|---|---|\n");
+    let functions: Vec<&Component> = design.components.iter().filter(|c| c.kind == Kind::LambdaFunction).collect();
+    // First what whoever opens it came for: the commands.
+    deploying(&mut s, design, e, &functions);
+    let open = left_open(design, e);
+    if !open.is_empty() {
+        s.push_str("\n## Before you rely on it\n\n");
+        for line in open {
+            let _ = writeln!(s, "- {line}");
+        }
+    }
+    s.push_str("\n## What the drawing became\n\n| Resource | Type | Why |\n|---|---|---|\n");
     for (i, r) in e.resources.iter().enumerate() {
         let _ = writeln!(s, "| {} | {} | {} |", r.name, r.type_name, built.why.get(&i).map_or("Drawn", String::as_str));
     }
-    let functions: Vec<&str> = design.components.iter().filter(|c| c.kind == Kind::LambdaFunction).map(|c| c.name.as_str()).collect();
     if let Some(first) = functions.first() {
+        let _ = writeln!(
+            s,
+            "\nTerraform also makes a bucket for the functions' code, and an object in it for each (`terraform/code.tf`): its plan says {} to add.",
+            e.resources.len() + 1 + functions.len()
+        );
         let _ = write!(
             s,
-            "\n## Your code\n\nEach function's code is in its own folder: `functions/{first}/index.mjs`, and so on. Each starts as a handler that logs the event and names what the function finds in its environment: write yours there. Put a `package.json` beside it and run `npm install` in that folder for dependencies; the whole folder is deployed. Saving the code again into the same folder (the desktop app, `sprawlr design`) never replaces what you wrote there; a new .zip from the web demo has them as they started, so unzip it elsewhere and copy over what changed.\n\n"
+            "\n## Your code\n\nEach function's code is in its own folder: `{}`, and so on. Each names what the function finds in its environment, and fails until you write it: one only an API calls answers 501, and any other raises an error, so a queue keeps its messages. Its first lines say how to add dependencies; the whole folder is deployed. Saving the code again into the same folder (the desktop app, `sprawlr design`) never replaces what you wrote there; a new .zip from the web demo has them as they started, so unzip it elsewhere and copy over what changed.\n\n",
+            starter::path(&first.name, &first.settings)
         );
     }
     if !built.grants.is_empty() {
@@ -858,15 +954,28 @@ fn readme(design: &Design, built: &Built) -> CodeFile {
     for d in &built.decisions {
         let _ = writeln!(s, "- {d}");
     }
+    CodeFile { path: "README.md".into(), content: s }
+}
+
+/// How to deploy the design with each tool: the commands, then what they rely on.
+fn deploying(s: &mut String, design: &Design, e: &Export, functions: &[&Component]) {
+    let group = slug(&design.name);
     let region = &design.region;
     let uploads = if functions.is_empty() {
         ""
     } else {
         " It also uses the `aws` provider, only to upload each function's code: Cloud Control can't write S3 objects."
     };
+    if let Some(first) = functions.first() {
+        let _ = writeln!(
+            s,
+            "Write what each function does, in `{}` and the folders beside it: until then it only says that it isn't written.\n",
+            starter::path(&first.name, &first.settings)
+        );
+    }
     let _ = write!(
         s,
-        "\n## Deploy with Terraform\n\nThe Terraform uses the `awscc` provider, not `aws`: it creates each resource through AWS Cloud Control with the same properties as the CloudFormation, so both say the same.{uploads}\n\n```bash\ncd terraform\nterraform init\nterraform apply\n```\n\n## Deploy with CloudFormation\n\n"
+        "## Deploy with Terraform\n\n```bash\nterraform -chdir=terraform init\nterraform -chdir=terraform apply\n```\n\nThe Terraform uses the `awscc` provider, not `aws`: it creates each resource through AWS Cloud Control with the same properties as the CloudFormation, so both say the same.{uploads}\n\n## Deploy with CloudFormation\n\n"
     );
     if functions.is_empty() {
         let _ = write!(
@@ -880,9 +989,140 @@ fn readme(design: &Design, built: &Built) -> CodeFile {
         );
     }
     if !e.outputs.is_empty() {
-        s.push_str("\nOnce deployed, `terraform output` or the stack's Outputs give the URL of each API.\n");
+        s.push_str("\nOnce deployed, `terraform -chdir=terraform output` or the stack's Outputs say each API's URL and the name AWS gave each function, table and bucket.\n");
     }
-    CodeFile { path: "README.md".into(), content: s }
+    // The output's own name: another component's may have taken the one its name gives.
+    let named = e.outputs.iter().find(|o| e.resources[o.value.target].type_name == "AWS::Lambda::Function");
+    if let Some(Output { tf_name, logical_id, .. }) = named {
+        let _ = write!(
+            s,
+            "\nTo follow what a function logs (with CloudFormation, its name is in the stack's Outputs, as `{logical_id}`):\n\n```bash\naws logs tail \"/aws/lambda/$(terraform -chdir=terraform output -raw {tf_name})\" --follow --region {region}\n```\n"
+        );
+    }
+}
+
+/// What the code leaves open that a service people use shouldn't: said before what was decided.
+fn left_open(design: &Design, e: &Export) -> Vec<String> {
+    let mut out = Vec::new();
+    let open = called_by_anyone(design);
+    if !open.is_empty() {
+        let (it, its, functions) = if open.len() == 1 { ("it", "its", "function") } else { ("them", "their", "functions") };
+        out.push(format!(
+            "Anyone with the URL of {} can call {it}: check who calls in {its} {functions}, or add an authorizer.",
+            listed(&open)
+        ));
+    }
+    if e.resources.iter().any(|r| r.type_name == "AWS::Lambda::EventSourceMapping") {
+        out.push("Nothing tells you when a message reaches a dead-letter queue: add a CloudWatch alarm on its `ApproximateNumberOfMessagesVisible`.".into());
+    }
+    let loose = loose(design);
+    if !loose.is_empty() {
+        let (is, it) = if loose.len() == 1 { ("isn't", "it") } else { ("aren't", "them") };
+        out.push(format!("{} {is} connected to anything: the code creates {it}, and nothing uses {it}.", listed(&loose)));
+    }
+    let unheard = unheard(design);
+    if !unheard.is_empty() {
+        out.push(format!(
+            "Nothing drawn takes what {} {}: until something does, it goes nowhere.",
+            listed(&unheard),
+            if unheard.len() == 1 { "gets" } else { "get" }
+        ));
+    }
+    let slow = outlasting_an_api(design);
+    if !slow.is_empty() {
+        out.push(format!(
+            "An API waits {API_WAITS_SECONDS} seconds at most: past that, whoever calls {} gets an error, whatever {} timeout.",
+            listed(&slow),
+            if slow.len() == 1 { "its" } else { "their" }
+        ));
+    }
+    let let_go = told_once(design);
+    if !let_go.is_empty() {
+        out.push(format!(
+            "What a topic or a bus delivers to {} is tried twice more when it fails, then lost: put a queue in between, or add an on-failure destination.",
+            listed(&let_go)
+        ));
+    }
+    let unprotected: Vec<String> = design
+        .components
+        .iter()
+        .filter(|c| matches!(c.kind, Kind::DynamoTable | Kind::S3Bucket) && !c.settings.recovery)
+        .map(|c| c.name.clone())
+        .collect();
+    if !unprotected.is_empty() {
+        out.push(format!(
+            "What is deleted or overwritten by mistake in {} is lost: turn on a table's point-in-time recovery or a bucket's versioning, in the drawing or here.",
+            listed(&unprotected)
+        ));
+    }
+    if design.components.iter().any(|c| c.kind == Kind::LambdaFunction) {
+        out.push("What functions log is kept forever: set a retention on each `/aws/lambda/` log group once it exists.".into());
+    }
+    out
+}
+
+/// The functions a topic or a bus delivers to: Lambda takes those without anyone waiting, and lets go
+/// of what keeps failing. A queue keeps it.
+fn told_once(design: &Design) -> Vec<String> {
+    let kind = |id: &str| design.components.iter().find(|c| c.id == id).map(|c| c.kind);
+    design
+        .components
+        .iter()
+        .filter(|c| c.kind == Kind::LambdaFunction)
+        .filter(|c| {
+            design
+                .connections
+                .iter()
+                .any(|l| l.to == c.id && l.verb == Verb::DeliversTo && matches!(kind(&l.from), Some(Kind::SnsTopic | Kind::EventBus)))
+        })
+        .map(|c| c.name.clone())
+        .collect()
+}
+
+/// The components nothing drawn connects to; one alone in the drawing has nothing to connect to.
+fn loose(design: &Design) -> Vec<String> {
+    let alone = |id: &str| !design.connections.iter().any(|l| l.from == id || l.to == id);
+    let loose = design.components.iter().filter(|c| alone(&c.id)).map(|c| c.name.clone());
+    if design.components.len() < 2 {
+        Vec::new()
+    } else {
+        loose.collect()
+    }
+}
+
+/// The queues, topics and buses something sends to and nothing drawn takes from.
+fn unheard(design: &Design) -> Vec<String> {
+    design
+        .components
+        .iter()
+        .filter(|c| matches!(c.kind, Kind::SqsQueue | Kind::SnsTopic | Kind::EventBus))
+        .filter(|c| design.connections.iter().any(|l| l.to == c.id) && !design.connections.iter().any(|l| l.from == c.id))
+        .map(|c| c.name.clone())
+        .collect()
+}
+
+/// API Gateway's own limit for an HTTP API: past it the caller gets an error, whatever the function goes on doing.
+const API_WAITS_SECONDS: u64 = 30;
+
+/// The functions an API routes to that may run past what it waits.
+fn outlasting_an_api(design: &Design) -> Vec<String> {
+    design
+        .components
+        .iter()
+        .filter(|c| c.kind == Kind::LambdaFunction && c.settings.timeout_s() > API_WAITS_SECONDS)
+        .filter(|c| design.connections.iter().any(|l| l.to == c.id && l.verb == Verb::RoutesTo))
+        .map(|c| c.name.clone())
+        .collect()
+}
+
+/// The APIs drawn that route to a function: open to the internet, with no authorization of their own.
+fn called_by_anyone(design: &Design) -> Vec<String> {
+    design
+        .components
+        .iter()
+        .filter(|c| c.kind == Kind::HttpApi && design.connections.iter().any(|l| l.from == c.id && l.verb == Verb::RoutesTo))
+        .map(|c| c.name.clone())
+        .collect()
 }
 
 /// Every file of a design's code (the README, the design itself, the Terraform and the
@@ -900,28 +1140,17 @@ pub fn code(design: &Design, date: &str) -> (Vec<CodeFile>, Export) {
     (files, built.export)
 }
 
-/// A function's code to start from: it logs each event, names what the function finds in its
-/// environment, and answers the caller when an API routes to it.
+/// A function's code to start from, with what it finds in its environment.
 fn handler(design: &Design, c: &Component, built: &Built) -> CodeFile {
-    let mut s = format!(
-        "// {}: the code AWS runs for each event ({RUNTIME_SAID}, an ES module). Write yours here.\n// For dependencies, add a package.json to this folder and run `npm install`: the whole folder is deployed.\n",
-        c.name
-    );
-    let vars: Vec<&(String, String, String)> = built.variables.iter().filter(|(f, _, _)| *f == c.name).collect();
-    if !vars.is_empty() {
-        s.push_str("//\n// What it talks to, in process.env:\n");
-        for (_, key, says) in vars {
-            let _ = writeln!(s, "//   {key}: {says}");
-        }
-    }
-    let answers =
-        design.connections.iter().any(|l| l.to == c.id && design.components.iter().any(|x| x.id == l.from && x.kind == Kind::HttpApi));
-    s.push_str("\nexport const handler = async (event) => {\n  console.log(JSON.stringify(event));\n");
-    if answers {
-        s.push_str("  return { statusCode: 200, body: JSON.stringify({ ok: true }) };\n");
-    }
-    s.push_str("};\n");
-    CodeFile { path: format!("{STARTERS}{}/index.mjs", c.name), content: s }
+    let kind_of = |id: &str| design.components.iter().find(|x| x.id == id).map(|x| x.kind);
+    let mut callers = design.connections.iter().filter(|l| l.to == c.id).peekable();
+    let called = callers.peek().is_some();
+    starter::file(&Starter {
+        name: &c.name,
+        settings: &c.settings,
+        variables: built.variables.iter().filter(|(f, _, _)| *f == c.name).map(|(_, key, says)| (key.as_str(), says.as_str())).collect(),
+        answers_an_api: called && callers.all(|l| kind_of(&l.from) == Some(Kind::HttpApi)),
+    })
 }
 
 /// The code a drawing implies, checked first: what to change when it can't be written. What the
@@ -937,7 +1166,7 @@ mod tests {
     use super::*;
 
     fn c(id: &str, kind: Kind) -> Component {
-        Component { id: id.into(), kind, name: id.into() }
+        Component { id: id.into(), kind, name: id.into(), settings: Settings::default() }
     }
     fn link(from: &str, verb: Verb, to: &str) -> Connection {
         Connection { from: from.into(), to: to.into(), verb }
@@ -988,6 +1217,7 @@ mod tests {
         assert!(api.contains("export const handler = async (event)"), "{api}");
         assert!(api.contains("ORDERS_TABLE: orders"), "it names what it finds in its environment: {api}");
         assert!(api.contains("statusCode"), "an API's function answers the caller: {api}");
+        assert!(!api.contains("200"), "it never says it did what isn't written: {api}");
         let worker = file(&f, "functions/send-email/index.mjs");
         assert!(!worker.contains("statusCode"), "a queue's function answers no one: {worker}");
         assert!(f.iter().find(|c| c.path == "functions/send-email/index.mjs").unwrap().is_starter());
@@ -1020,6 +1250,69 @@ mod tests {
     }
 
     #[test]
+    fn a_function_runs_as_the_drawing_says() {
+        let mut d = orders();
+        d.components[1].settings =
+            Settings { runtime: Some("python3.13".into()), memory_mb: Some(512), timeout_s: Some(60), ..Default::default() };
+        let e = plan_design(&d, "x");
+        let p = &find(&e, "create-order").properties;
+        assert_eq!((&p["Runtime"], &p["MemorySize"], &p["Timeout"]), (&s("python3.13"), &num(512), &num(60)));
+        let f = files(&d, "x");
+        assert!(file(&f, "functions/create-order/index.py").contains("def handler"));
+        assert!(file(&f, "README.md").contains("functions/create-order/index.py"));
+        let p = &find(&e, "send-email").properties;
+        assert_eq!((&p["Runtime"], &p["MemorySize"], &p["Timeout"]), (&s("nodejs24.x"), &num(128), &num(10)));
+    }
+
+    #[test]
+    fn a_function_fed_by_a_queue_too_fails_rather_than_answer() {
+        let mut d = orders();
+        d.connections.push(link("emails", Verb::DeliversTo, "create-order"));
+        let f = files(&d, "x");
+        assert!(file(&f, "functions/create-order/index.mjs").contains("throw new Error"), "an answer would take the message as done");
+    }
+
+    #[test]
+    fn a_table_or_a_bucket_keeps_its_past_when_the_drawing_says() {
+        let mut d = orders();
+        d.components.push(c("receipts", Kind::S3Bucket));
+        let e = plan_design(&d, "x");
+        assert!(!find(&e, "orders").properties.contains_key("PointInTimeRecoverySpecification"));
+        assert!(file(&files(&d, "x"), "README.md").contains("by mistake in orders and receipts is lost"));
+        for c in d.components.iter_mut().filter(|c| matches!(c.kind, Kind::DynamoTable | Kind::S3Bucket)) {
+            c.settings.recovery = true;
+        }
+        let e = plan_design(&d, "x");
+        assert!(find(&e, "orders").properties.contains_key("PointInTimeRecoverySpecification"));
+        assert!(find(&e, "receipts").properties.contains_key("VersioningConfiguration"));
+        assert!(!file(&files(&d, "x"), "README.md").contains("by mistake"));
+    }
+
+    #[test]
+    fn what_is_deployed_is_found_by_the_name_drawn() {
+        let f = files(&orders(), "x");
+        let t: serde_json::Value = serde_json::from_str(file(&f, "cloudformation/orders.json")).unwrap();
+        let tags = serde_json::json!([{ "Key": "Name", "Value": "create-order" }, { "Key": "service", "Value": "orders" }]);
+        assert_eq!(t["Resources"]["CreateOrder"]["Properties"]["Tags"], tags);
+        assert_eq!(t["Resources"]["OrdersApi"]["Properties"]["Tags"], serde_json::json!({ "Name": "orders-api", "service": "orders" }));
+        assert_eq!(t["Resources"]["EmailsDlq"]["Properties"]["Tags"][0]["Value"], "emails-dlq");
+        assert_eq!(t["Outputs"]["CreateOrderName"]["Value"], serde_json::json!({ "Ref": "CreateOrder" }));
+        let outputs = file(&f, "terraform/outputs.tf");
+        assert!(outputs.contains("output \"create_order_name\" {"), "{outputs}");
+        assert!(outputs.contains("value       = awscc_lambda_function.create_order.function_name"), "{outputs}");
+        assert!(outputs.find("orders_api_url") < outputs.find("create_order_name"), "the URL first");
+        assert!(file(&f, "README.md").contains("output -raw create_order_name"));
+    }
+
+    #[test]
+    fn the_readme_says_an_api_is_open_to_anyone() {
+        assert!(file(&files(&orders(), "x"), "README.md").contains("Anyone with the URL of orders-api can call it"));
+        let mut d = orders();
+        d.connections.retain(|l| l.from != "orders-api");
+        assert!(!file(&files(&d, "x"), "README.md").contains("Anyone with the URL"), "it answers no one yet");
+    }
+
+    #[test]
     fn a_design_without_functions_needs_no_code_to_upload() {
         let d = Design {
             name: "store".into(),
@@ -1043,6 +1336,12 @@ mod tests {
     #[test]
     fn the_readme_says_how_to_package_the_code_before_deploying_it() {
         let readme = file(&files(&orders(), "x"), "README.md").to_string();
+        // It opens on the commands; what was generated and why comes after.
+        let at = |s: &str| readme.find(s).unwrap_or_else(|| panic!("no {s}: {readme}"));
+        assert!(
+            at("terraform apply") < at("aws cloudformation deploy") && at("aws cloudformation deploy") < at("## What the drawing became")
+        );
+        assert!(at("terraform init") < 900, "{}", at("terraform init"));
         assert!(readme.contains("aws cloudformation package"), "{readme}");
         assert!(readme.contains("functions/create-order/index.mjs"), "{readme}");
     }
@@ -1190,6 +1489,7 @@ mod tests {
         assert_eq!(variable("emails-queue", "QUEUE_URL"), "EMAILS_QUEUE_URL");
         assert_eq!(variable("orders-bus", "BUS"), "ORDERS_BUS");
         assert_eq!(variable("order-events", "TOPIC_ARN"), "ORDER_EVENTS_TOPIC_ARN");
+        assert_eq!(variable("InvoicesTable", "TABLE"), "INVOICES_TABLE", "a CDK name reads as the words it is made of");
     }
 
     #[test]
@@ -1218,6 +1518,9 @@ mod tests {
         let queue = &find(&e, "emails").properties;
         // AWS: at least six times the function's timeout, so a message isn't handed out again mid-run.
         assert_eq!(queue["VisibilityTimeout"], num(6 * TIMEOUT_SECONDS));
+        let mut slow = orders();
+        slow.components.iter_mut().find(|c| c.name == "send-email").unwrap().settings.timeout_s = Some(120);
+        assert_eq!(find(&plan_design(&slow, "x"), "emails").properties["VisibilityTimeout"], num(720), "it follows its function's");
         let Val::Obj(Shape::Json, redrive) = &queue["RedrivePolicy"] else { panic!("{:?}", queue.get("RedrivePolicy")) };
         assert_eq!(redrive["maxReceiveCount"], num(5));
         let dlq = e.resources.iter().position(|r| r.name == "emails-dlq").expect("a dead-letter queue");
@@ -1281,6 +1584,45 @@ mod tests {
         assert_eq!(statements.len(), 2);
     }
 
+    #[test]
+    fn a_table_has_the_key_drawn_and_its_functions_are_told() {
+        let mut d = orders();
+        let key = |name: &str, kind: &str| Some(KeyAttribute { name: name.into(), kind: kind.into() });
+        let table = d.components.iter_mut().find(|c| c.kind == Kind::DynamoTable).unwrap();
+        table.settings.key = key("customerId", "S");
+        table.settings.sort_key = key("placedAt", "N");
+        let written = files(&d, "x");
+        let file = |end: &str| file(&written, end);
+
+        let tf = file("terraform/orders.tf");
+        for line in ["\"AttributeName\" = \"customerId\"", "\"KeyType\"       = \"RANGE\"", "attribute_type = \"N\""] {
+            assert!(tf.contains(line), "{line} in {tf}");
+        }
+        let cfn = file("cloudformation/orders.json");
+        assert!(cfn.contains("\"KeyType\": \"RANGE\"") && cfn.contains("\"AttributeName\": \"placedAt\""), "{cfn}");
+        assert!(file("functions/create-order/index.mjs").contains("ORDERS_TABLE: orders, by its key `customerId` and `placedAt`"));
+        let readme = file("README.md");
+        assert!(!readme.contains("a table's key is"), "nothing was decided for the person: {readme}");
+        assert!(readme.contains("settle it before the first deploy"));
+    }
+
+    #[test]
+    fn what_a_function_gets_unsaid_is_what_the_panel_shows() {
+        #[derive(Deserialize)]
+        struct Defaults {
+            runtimes: Vec<(String, String)>,
+            memory_mb: u64,
+            timeout_s: u64,
+            key: String,
+        }
+        let shown: Defaults = serde_json::from_str(include_str!("../tests/design-settings.json")).unwrap();
+        let settings = Settings::default();
+        assert_eq!((settings.memory_mb(), settings.timeout_s()), (shown.memory_mb, shown.timeout_s));
+        assert_eq!(settings.key().name, shown.key);
+        let offered: Vec<(&str, &str)> = shown.runtimes.iter().map(|(id, said)| (id.as_str(), said.as_str())).collect();
+        assert_eq!(offered, crate::settings::RUNTIMES);
+    }
+
     /// The cases `app/src/domain/design.test.ts` answers too, so the panel and the generator agree.
     #[derive(Deserialize)]
     struct Case {
@@ -1322,7 +1664,7 @@ mod tests {
             readme.contains("| emails-policy | AWS::SQS::QueueInlinePolicy | order-events delivers to emails: only it may send to it |"),
             "{readme}"
         );
-        assert!(readme.contains("| create-order | `ORDERS_TABLE` | orders |"), "{readme}");
+        assert!(readme.contains("| create-order | `ORDERS_TABLE` | orders, by its key `id` |"), "{readme}");
         let tf = file(&f, "terraform/orders.tf");
         assert!(tf.contains("resource \"awscc_lambda_function\" \"create_order\""));
         assert!(tf.contains("awscc_dynamodb_table.orders.arn"));
@@ -1356,10 +1698,51 @@ mod tests {
         );
         assert!(readme.contains("| send-email | sqs:ReceiveMessage, sqs:DeleteMessage, sqs:GetQueueAttributes | emails |"), "{readme}");
         assert!(readme.contains("## Decided for you"));
-        assert!(readme.contains("key is `id`"));
+        assert!(readme.contains("a table's key is `id`, a string"));
+        assert!(readme.contains("its plan says 16 to add"), "13 drawn or needed, a bucket and 2 objects for the code: {readme}");
         assert!(!readme.contains("EventPattern"), "no bus in this design: nothing to say about rules");
         let with_bus = files(&with_bus(), "x");
         assert!(file(&with_bus, "README.md").contains("| create-order | `EVENT_SOURCE` | its own name"));
+    }
+
+    #[test]
+    fn the_readme_warns_of_what_a_topic_or_a_bus_lets_go_and_not_of_what_a_queue_keeps() {
+        let lost = "is tried twice more when it fails, then lost";
+        assert!(!file(&files(&orders(), "x"), "README.md").contains(lost), "order-events delivers to a queue");
+        let mut d = orders();
+        d.connections.retain(|l| l.to != "send-email");
+        d.connections.push(link("order-events", Verb::DeliversTo, "send-email"));
+        let f = files(&d, "x");
+        assert!(file(&f, "README.md").contains(&format!("delivers to send-email {lost}")), "{}", file(&f, "README.md"));
+    }
+
+    #[test]
+    fn the_readme_says_what_nothing_takes_and_what_an_api_stops_waiting_for() {
+        let whole = files(&orders(), "x");
+        assert!(!file(&whole, "README.md").contains("nothing uses"));
+        assert!(!file(&whole, "README.md").contains("goes nowhere") && !file(&whole, "README.md").contains("seconds at most"));
+        let mut d = orders();
+        d.connections.retain(|l| l.to != "send-email");
+        d.components.iter_mut().find(|c| c.id == "create-order").unwrap().settings.timeout_s = Some(900);
+        let f = files(&d, "x");
+        let readme = file(&f, "README.md");
+        assert!(readme.contains("send-email isn't connected to anything: the code creates it, and nothing uses it."), "{readme}");
+        assert!(readme.contains("Nothing drawn takes what emails gets: until something does, it goes nowhere."), "{readme}");
+        assert!(
+            readme.contains("An API waits 30 seconds at most: past that, whoever calls create-order gets an error, whatever its timeout."),
+            "{readme}"
+        );
+    }
+
+    #[test]
+    fn the_readme_names_the_functions_own_output_and_commands_that_run_from_its_folder() {
+        let mut d = orders();
+        d.components.insert(0, c("CreateOrder", Kind::DynamoTable));
+        let f = files(&d, "x");
+        assert!(file(&f, "terraform/outputs.tf").contains("output \"create_order_name_2\""), "the table took the first name");
+        let readme = file(&f, "README.md");
+        assert!(readme.contains("output -raw create_order_name_2)"), "{readme}");
+        assert!(!readme.contains("cd terraform"), "the next command would look for terraform/terraform");
     }
 
     #[test]

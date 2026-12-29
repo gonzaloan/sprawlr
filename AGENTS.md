@@ -95,7 +95,8 @@ cd app && npx tauri dev
 **Add a UI feature.**
 1. Create a folder in `app/src/features/<name>`.
 2. Read data through `app/src/domain` and reach Rust only through `useBackend()`.
-3. Use the existing CSS tokens in `styles.css`; never use raw colours.
+3. Use the existing CSS tokens in `styles.css`; never use raw colours. Every token has a light and a dark value, and `styles.test.ts` checks their contrast in both.
+4. Take icons from `app/src/ui/icons.ts` (`Icon` for actions, `KindMark` for resources). They are sprawlr's own drawings; don't add AWS's.
 
 **Add an outside capability** (a new cloud, an MCP server, a store).
 1. Define or reuse a port in `sprawlr-app`.

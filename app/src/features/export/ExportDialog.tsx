@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { exportError, type ExportScope, type Snapshot } from "../../domain";
 import { LINKS, useBackend } from "../../platform";
 import type { ExportResult } from "../../platform/backend";
+import { whileBusy } from "../../ui/busy";
 import { ExportOutcome } from "./ExportOutcome";
 
 interface Props {
@@ -120,7 +121,7 @@ export function ExportDialog({ scope, snapshot, demo, onClose }: Props) {
             to a folder. Values that could be secrets are never written.
           </p>
           <p>
-            <a href={LINKS.demoExport} target="_blank" rel="noreferrer">
+            <a className="linkish" href={LINKS.demoExport} target="_blank" rel="noreferrer">
               See what it writes for this demo account
             </a>
             .
@@ -129,7 +130,7 @@ export function ExportDialog({ scope, snapshot, demo, onClose }: Props) {
       )}
       <div className="export__actions">
         {desktop && !result && (
-          <button className="btn" onClick={run} disabled={busy}>
+          <button className="btn" {...whileBusy(busy, run)}>
             {busy ? "Exporting" : "Choose a folder and export"}
           </button>
         )}

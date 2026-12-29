@@ -7,6 +7,9 @@ export function sinceLabel(c: Changes): string {
   return new Date(c.since).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
+/** What the last scan is the first to have, said on it. */
+export const newSaid = (c: Changes): string => `New since ${sinceLabel(c)}`;
+
 /** One line for the tray, or null when nothing changed or nothing is known. */
 export function changesLine(s: Snapshot): string | null {
   const c = s.changes;

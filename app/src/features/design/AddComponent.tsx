@@ -1,12 +1,13 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import {
   addComponent,
-  DESIGN_KINDS,
+  dropComponent,
   nameProblem,
   typedName,
   type Design,
   type DesignKind,
 } from "../../domain";
+import { Palette } from "./Palette";
 import { AWS_NAME, type Change } from "./shared";
 
 // Names unlike the example design's (orders), so its code never reads as this drawing's.
@@ -19,6 +20,7 @@ const EXAMPLE: Record<DesignKind, string> = {
   dynamo_table: "users",
   s3_bucket: "avatars",
 };
+
 /** Adds a component and picks it, so connecting it is the next thing on the panel. */
 export function AddComponent({
   design,
@@ -27,10 +29,12 @@ export function AddComponent({
 }: {
   design: Design;
   onChange: Change;
-  onAdded: (id: string) => void;
+  /** `unnamed` when it was dropped on the diagram: its name is still to be typed. */
+  onAdded: (id: string, unnamed?: boolean) => void;
 }) {
   const [kind, setKind] = useState<DesignKind>("lambda_function");
   const [name, setName] = useState("");
+  const nameField = useRef<HTMLInputElement>(null);
   const problem = name ? nameProblem(design, kind, name) : null;
   const add = (e: FormEvent) => {
     e.preventDefault();
@@ -40,22 +44,27 @@ export function AddComponent({
     onAdded(next.components[next.components.length - 1].id);
     setName("");
   };
+  const drop = (dropped: DesignKind, onto: string | null) => {
+    const next = dropComponent(design, dropped, onto);
+    onChange(next.design);
+    onAdded(next.id, true);
+  };
   return (
     <section>
-      <h3>Add a component</h3>
-      <form className="design__row" onSubmit={add}>
-        <select
-          aria-label="Kind"
-          value={kind}
-          onChange={(e) => setKind(e.target.value as DesignKind)}
-        >
-          {DESIGN_KINDS.map((k) => (
-            <option key={k.kind} value={k.kind}>
-              {k.label}
-            </option>
-          ))}
-        </select>
+      <h3>
+        Add a component
+        <span className="muted with-mouse"> Pick one and name it, or drag it onto the diagram</span>
+      </h3>
+      <form className="design__add" onSubmit={add}>
+        <Palette
+          kind={kind}
+          onKind={setKind}
+          onPicked={() => nameField.current?.focus()}
+          onDrop={drop}
+          say={(k, onto) => dropComponent(design, k, onto).said}
+        />
         <input
+          ref={nameField}
           {...AWS_NAME}
           aria-label="Name"
           className="design__grow"

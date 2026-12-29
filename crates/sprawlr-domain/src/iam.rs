@@ -158,7 +158,7 @@ pub struct Principal {
     pub conditions: Vec<String>,
 }
 
-/// Who a role's trust policy (`AssumeRolePolicyDocument`) lets take it on. Deny statements are
+/// Who a role's trust policy (`AssumeRolePolicyDocument`) lets assume it. Deny statements are
 /// left out: trust policies rarely have them, and they narrow, never widen, who may.
 pub fn trusted_by(doc: &Value) -> Vec<Principal> {
     let mut out: Vec<Principal> = Vec::new();

@@ -3,6 +3,7 @@
 // with the same words: crates/sprawlr-iac/tests/design-checks.json holds the cases both answer.
 // A design is drawn by the same canvas as an account: designSnapshot.
 import { inEnv, permissionOnly, vpcOf, type Index } from "./graph";
+import { otherRuntime, readSettings, drawnSettings, settingsProblem, variablesOf, withoutBlanks, type DesignSettings } from "./designSettings";
 import { SETUP_KINDS, displayName, kindInfo, layerOf, pluralOf } from "./vocabulary";
 import type { ArchEdge, ArchNode, EdgeKind, Snapshot } from "./types";
 
@@ -13,6 +14,8 @@ export interface DesignComponent {
   id: string;
   kind: DesignKind;
   name: string;
+  /** What it says beyond its name; the generator decides the rest. */
+  settings?: DesignSettings;
 }
 
 export interface DesignConnection {
@@ -176,6 +179,57 @@ export function connectionChoices(d: Design, id: string): ConnectionChoice[] {
   return ranked.sort((a, b) => a.r.map((v, i) => v - b.r[i]).find((v) => v !== 0) ?? 0).map((x) => x.c);
 }
 
+/**
+ * What dragging component `a` onto `b` draws: the likeliest of the ways left to connect them, from
+ * the one dragged when it can be, or why there is none.
+ */
+export function joining(d: Design, a: string, b: string): { choice: ConnectionChoice | null; why: string | null } {
+  // The internet has a tile, and is no component of the drawing.
+  if (![a, b].every((id) => d.components.some((c) => c.id === id))) return { choice: null, why: null };
+  const ways = connectionChoices(d, a).filter((c) => c.from === b || c.to === b);
+  const choice = ways.find((c) => c.way === "out") ?? ways[0] ?? null;
+  if (choice) return { choice, why: null };
+  if (d.connections.some((l) => (l.from === a && l.to === b) || (l.from === b && l.to === a))) return { choice, why: `${nameIn(d, a)} and ${nameIn(d, b)} are already connected.` };
+  const rule = [...refusedTargets(d, a), ...refusedSources(d, a)].find((r) => r.id === b)?.why;
+  return { choice, why: rule ?? connectsTo(d.components.find((c) => c.id === a)!.kind) };
+}
+
+/** What the drawing leaves on its own, which the code would create all the same; null when nothing is. The one being set up isn't told yet. */
+export function looseSaid(d: Design, open: string | null = null): string | null {
+  if (d.components.length < 2) return null;
+  const loose = d.components.filter((c) => c.id !== open && !d.connections.some((l) => l.from === c.id || l.to === c.id)).map((c) => c.name);
+  if (!loose.length) return null;
+  const one = loose.length === 1;
+  return `${listed(loose)} ${one ? "isn't" : "aren't"} connected to anything yet: the code creates ${one ? "it" : "them"}, and nothing uses ${one ? "it" : "them"}.`;
+}
+
+/** The APIs of the drawing anyone on the internet can call, in a sentence; null when none answers yet. */
+export function openSaid(d: Design): string | null {
+  const open = d.components.filter((c) => c.kind === "http_api" && d.connections.some((l) => l.from === c.id)).map((c) => c.name);
+  return open.length ? `Anyone with the URL of ${listed(open)} can call ${open.length === 1 ? "it" : "them"} once deployed. The README says how to limit that.` : null;
+}
+
+/** What a function sends to and nothing takes from, in a sentence; null when there is none. */
+export function unheardSaid(d: Design): string | null {
+  const unheard = d.components.filter((c) => HANDS_ON.includes(c.kind) && d.connections.some((l) => l.to === c.id) && !d.connections.some((l) => l.from === c.id)).map((c) => c.name);
+  return unheard.length ? `Nothing takes what ${listed(unheard)} ${unheard.length === 1 ? "gets" : "get"} yet: draw what does, or it goes nowhere.` : null;
+}
+
+/** API Gateway's own limit for an HTTP API: past it the caller gets an error, whatever the function goes on doing. */
+const API_WAITS_S = 30;
+
+/** The functions an API stops waiting for before they are done, in a sentence; null when none may take that long. */
+export function slowSaid(d: Design): string | null {
+  const apis = new Set(d.components.filter((c) => c.kind === "http_api").map((c) => c.id));
+  const slow = d.components
+    .filter((c) => (c.settings?.timeout_s ?? 0) > API_WAITS_S && d.connections.some((l) => l.to === c.id && apis.has(l.from)))
+    .map((c) => c.name);
+  return slow.length ? `An API waits ${API_WAITS_S} seconds at most: past that, whoever calls ${listed(slow)} gets an error, whatever ${slow.length === 1 ? "its" : "their"} timeout.` : null;
+}
+
+/** What to know of a drawing before its code is used, a sentence each. `open` is the component being set up. */
+export const noticesOf = (d: Design, open: string | null = null): string[] => [looseSaid(d, open), unheardSaid(d), slowSaid(d), openSaid(d)].filter((said) => said !== null);
+
 interface Ways {
   id: string;
   allowed: DesignVerb[];
@@ -242,6 +296,8 @@ export function checkDesign(d: Design): string | null {
     if (rule) return rule;
     if (names.has(sameName(c.name))) return `Two components are named ${c.name}: each needs its own name.`;
     names.add(sameName(c.name));
+    const settings = settingsProblem(c.name, c.settings);
+    if (settings) return settings;
   }
   return connectionProblem(d);
 }
@@ -341,8 +397,46 @@ export function addComponent(d: Design, kind: DesignKind, name: string): Design 
   return { ...d, components: [...d.components, { id: `c${next}`, kind, name }] };
 }
 
+/** What a component is called until it is named: what it is. */
+const PLAIN_NAME: Record<DesignKind, string> = {
+  http_api: "api",
+  lambda_function: "function",
+  sqs_queue: "queue",
+  sns_topic: "topic",
+  event_bus: "bus",
+  dynamo_table: "table",
+  s3_bucket: "bucket",
+};
+
+/**
+ * A component dropped on the diagram, named after its kind until it is given a name. Dropped onto
+ * another, it is connected to it the likeliest way, which is said ("create-order writes it").
+ */
+export function dropComponent(d: Design, kind: DesignKind, onto: string | null): { design: Design; id: string; said: string | null } {
+  const plain = PLAIN_NAME[kind];
+  let name = plain;
+  for (let n = 2; nameProblem(d, kind, name); n++) name = `${plain}-${n}`;
+  const added = addComponent(d, kind, name);
+  const id = added.components[added.components.length - 1].id;
+  const choice = onto ? joining(added, onto, id).choice : null;
+  // It has no name to say yet.
+  const said = choice && `${choice.from === id ? "it" : nameIn(d, choice.from)} ${verbPhrase(choice.verb, choice.to === id ? kind : d.components.find((c) => c.id === choice.to)!.kind)} ${choice.to === id ? "it" : nameIn(d, choice.to)}`;
+  return { design: choice ? connect(added, choice.from, choice.to, choice.verb) : added, id, said };
+}
+
 export function renameComponent(d: Design, id: string, name: string): Design {
   return { ...d, components: d.components.map((c) => (c.id === id ? { ...c, name } : c)) };
+}
+
+/** Changes some of what a component says beyond its name. */
+export function configure(d: Design, id: string, change: DesignSettings): Design {
+  return {
+    ...d,
+    components: d.components.map(({ settings, ...c }) => {
+      const next = c.id === id ? withoutBlanks({ ...settings, ...change }) : settings;
+      return next ? { ...c, settings: next } : c;
+    }),
+  };
 }
 
 export function removeComponent(d: Design, id: string): Design {
@@ -358,7 +452,8 @@ export function disconnect(d: Design, at: number): Design {
   return { ...d, connections: d.connections.filter((_, i) => i !== at) };
 }
 
-const SNAPSHOT_KIND: Record<DesignKind, string> = {
+/** What the account calls each kind a design draws. */
+export const SNAPSHOT_KIND: Record<DesignKind, string> = {
   http_api: "api_gateway",
   lambda_function: "lambda_function",
   sqs_queue: "sqs_queue",
@@ -454,7 +549,8 @@ export function designFrom(ix: Index, app: string, env: string | null): Design {
   const components = [...picked.values()].map((n, i) => {
     const kind = FROM_SNAPSHOT[n.kind.type];
     ids.set(n.id, `c${i + 1}`);
-    return { id: `c${i + 1}`, kind, name: usable(displayName(n), kind, taken) };
+    const settings = drawnSettings(n);
+    return { id: `c${i + 1}`, kind, name: usable(displayName(n), kind, taken), ...(settings && { settings }) };
   });
   const kindOf = kindIn(ix);
 
@@ -503,6 +599,12 @@ export interface StartNote {
   added: { name: string; app: string | null; why: string }[];
   /** Its parts, and what they talk to, the drawing can't hold. */
   left: { name: string; why: string }[];
+  /** The functions drawn, each with the variables it has in the account: neither its code nor they are copied. */
+  functions: { name: string; variables: string[] }[];
+  /** Its functions in a runtime the code can't be written for, and what they run here. */
+  runtimes: { name: string; had: string; runs: string }[];
+  /** The tables whose key the scan didn't read. */
+  tables: string[];
 }
 
 /** What starting a drawing from an app brings in from other apps and leaves out, each with why. */
@@ -526,14 +628,29 @@ export function startingFrom(ix: Index, app: string, env: string | null): StartN
   });
   const beyond = links.map((t) => t.other).filter((n) => !picked.has(n.id) && n.app?.value !== app && inEnv(n, env) && !isSetup(n));
   const left = [...new Map([...leftOutOf(ix, app, env), ...beyond].map((n) => [n.id, n])).values()].map((n) => ({ name: displayName(n), why: whyLeftOut(ix, n) }));
-  return { added, left };
+  const drawn = [...picked.values()];
+  const functions = drawn.filter((n) => n.kind.type === SNAPSHOT_KIND.lambda_function).map((n) => ({ name: displayName(n), variables: variablesOf(n) }));
+  const runtimes = drawn.flatMap((n) => {
+    const other = otherRuntime(n);
+    return other ? [{ name: displayName(n), ...other }] : [];
+  });
+  const tables = drawn.filter((n) => n.kind.type === SNAPSHOT_KIND.dynamo_table && !drawnSettings(n)?.key).map((n) => displayName(n));
+  return { added, left, functions, runtimes, tables };
 }
 
-/** A start's note: what came in from elsewhere, and what isn't drawn, a sentence each when there is any. */
+/** A start's note: what came in from elsewhere, what isn't drawn and what isn't copied, a sentence each when there is any. */
 export function startNoteSaid(note: StartNote): string[] {
   const added = note.added.map((x) => `${x.name}${x.app ? `, from ${x.app}` : ""} (${x.why})`);
   const left = note.left.map((x) => `${x.name} (${x.why})`);
-  return [...(added.length ? [`Added from other apps, as new resources: ${added.join("; ")}.`] : []), ...(left.length ? [`Not drawn: ${left.join("; ")}.`] : [])];
+  const variables = note.functions.filter((x) => x.variables.length).map((x) => `${x.name} has ${listed(x.variables)}`);
+  const runtimes = note.runtimes.map((x) => `${x.name} runs ${x.had} today and ${x.runs} here`);
+  return [
+    ...(added.length ? [`Added from other apps, as new resources: ${added.join("; ")}.`] : []),
+    ...(left.length ? [`Not drawn: ${left.join("; ")}.`] : []),
+    ...(note.functions.length ? [`Not copied: each function's own code${variables.length ? ` and variables (${variables.join("; ")})` : ""}.`] : []),
+    ...(runtimes.length ? [`${runtimes.join("; ")}.`] : []),
+    ...(note.tables.length ? [`Not known: ${note.tables.length === 1 ? `the key of ${note.tables[0]}` : `the keys of ${listed(note.tables)}`}. In the drawing it is a string named id: set yours in its card.`] : []),
+  ];
 }
 
 /** An app's parts a design can hold, in the environment shown. */
@@ -580,7 +697,10 @@ export function parseDesign(text: string): Design | null {
     return {
       name: v.name,
       region: v.region,
-      components: components.map((c) => ({ id: c.id as string, kind: c.kind as DesignKind, name: c.name as string })),
+      components: components.map((c) => {
+        const settings = readSettings(c.settings);
+        return { id: c.id as string, kind: c.kind as DesignKind, name: c.name as string, ...(settings && { settings }) };
+      }),
       connections: connections.map((l) => ({ from: l.from as string, to: l.to as string, verb: l.verb as DesignVerb })),
     };
   } catch {

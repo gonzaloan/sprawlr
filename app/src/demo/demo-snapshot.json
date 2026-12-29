@@ -205,6 +205,10 @@
       },
       "attrs": {
         "billing_mode": "PAY_PER_REQUEST",
+        "key": {
+          "name": "invoiceId",
+          "type": "S"
+        },
         "metrics": [
           {
             "alert": null,
@@ -317,7 +321,7 @@
       "health": "ok"
     },
     {
-      "id": "arn:aws:ec2:us-east-1:111122223333:eip/eipalloc-0legacy",
+      "id": "arn:aws:ec2:us-east-1:111122223333:eip/eipalloc-0a2b4c6d8e0f1a3b5",
       "kind": {
         "type": "other",
         "name": "AWS::EC2::EIP"
@@ -336,14 +340,14 @@
       "health": "unknown"
     },
     {
-      "id": "arn:aws:ec2:us-east-1:111122223333:instance/i-0reports7a1",
+      "id": "arn:aws:ec2:us-east-1:111122223333:instance/i-0a7b1c2d3e4f50617",
       "kind": {
         "type": "ec2_instance"
       },
       "name": "reports-worker",
       "account": "111122223333",
       "region": "us-east-1",
-      "parent": "arn:aws:ec2:us-east-1:111122223333:vpc/vpc-0a1prod",
+      "parent": "arn:aws:ec2:us-east-1:111122223333:vpc/vpc-0a1c2e3f405162738",
       "aliases": [],
       "app": {
         "value": "reporting",
@@ -374,7 +378,7 @@
             "service": "dynamodb"
           }
         ],
-        "instance_id": "i-0reports7a1",
+        "instance_id": "i-0a7b1c2d3e4f50617",
         "instance_type": "m6i.large",
         "metrics": [
           {
@@ -450,7 +454,7 @@
         ],
         "public_ip": false,
         "security_groups": [
-          "arn:aws:ec2:us-east-1:111122223333:security-group/sg-api"
+          "arn:aws:ec2:us-east-1:111122223333:security-group/sg-0b2c3d4e5f6071829"
         ],
         "state": "running",
         "subnets": [
@@ -460,14 +464,14 @@
       "health": "ok"
     },
     {
-      "id": "arn:aws:ec2:us-east-1:111122223333:natgateway/nat-0legacy",
+      "id": "arn:aws:ec2:us-east-1:111122223333:natgateway/nat-0f1e2d3c4b5a69788",
       "kind": {
         "type": "nat_gateway"
       },
       "name": "nat-legacy-dev",
       "account": "111122223333",
       "region": "us-east-1",
-      "parent": "arn:aws:ec2:us-east-1:111122223333:vpc/vpc-0b2dev",
+      "parent": "arn:aws:ec2:us-east-1:111122223333:vpc/vpc-0b2d3f4051627384a",
       "aliases": [],
       "app": null,
       "env": {
@@ -479,6 +483,10 @@
         "env": "dev"
       },
       "attrs": {
+        "activity": {
+          "days": 14,
+          "total": 0
+        },
         "metrics": [
           {
             "alert": null,
@@ -523,14 +531,14 @@
       "health": "unknown"
     },
     {
-      "id": "arn:aws:ec2:us-east-1:111122223333:security-group/sg-alb",
+      "id": "arn:aws:ec2:us-east-1:111122223333:security-group/sg-0a1b2c3d4e5f60718",
       "kind": {
         "type": "security_group"
       },
       "name": "checkout-alb-sg",
       "account": "111122223333",
       "region": "us-east-1",
-      "parent": "arn:aws:ec2:us-east-1:111122223333:vpc/vpc-0a1prod",
+      "parent": "arn:aws:ec2:us-east-1:111122223333:vpc/vpc-0a1c2e3f405162738",
       "aliases": [],
       "app": null,
       "env": {
@@ -548,14 +556,14 @@
       "health": "unknown"
     },
     {
-      "id": "arn:aws:ec2:us-east-1:111122223333:security-group/sg-api",
+      "id": "arn:aws:ec2:us-east-1:111122223333:security-group/sg-0b2c3d4e5f6071829",
       "kind": {
         "type": "security_group"
       },
       "name": "checkout-api-sg",
       "account": "111122223333",
       "region": "us-east-1",
-      "parent": "arn:aws:ec2:us-east-1:111122223333:vpc/vpc-0a1prod",
+      "parent": "arn:aws:ec2:us-east-1:111122223333:vpc/vpc-0a1c2e3f405162738",
       "aliases": [],
       "app": null,
       "env": {
@@ -572,14 +580,14 @@
       "health": "unknown"
     },
     {
-      "id": "arn:aws:ec2:us-east-1:111122223333:security-group/sg-db",
+      "id": "arn:aws:ec2:us-east-1:111122223333:security-group/sg-0c3d4e5f60718293a",
       "kind": {
         "type": "security_group"
       },
       "name": "orders-db-sg",
       "account": "111122223333",
       "region": "us-east-1",
-      "parent": "arn:aws:ec2:us-east-1:111122223333:vpc/vpc-0a1prod",
+      "parent": "arn:aws:ec2:us-east-1:111122223333:vpc/vpc-0a1c2e3f405162738",
       "aliases": [],
       "app": null,
       "env": {
@@ -596,14 +604,14 @@
       "health": "unknown"
     },
     {
-      "id": "arn:aws:ec2:us-east-1:111122223333:security-group/sg-migration",
+      "id": "arn:aws:ec2:us-east-1:111122223333:security-group/sg-0d4e5f60718293a4b",
       "kind": {
         "type": "security_group"
       },
       "name": "migration-2024-sg",
       "account": "111122223333",
       "region": "us-east-1",
-      "parent": "arn:aws:ec2:us-east-1:111122223333:vpc/vpc-0a1prod",
+      "parent": "arn:aws:ec2:us-east-1:111122223333:vpc/vpc-0a1c2e3f405162738",
       "aliases": [],
       "app": null,
       "env": {
@@ -620,14 +628,14 @@
       "health": "unknown"
     },
     {
-      "id": "arn:aws:ec2:us-east-1:111122223333:subnet/subnet-dev-a",
+      "id": "arn:aws:ec2:us-east-1:111122223333:subnet/subnet-01a2b3c4d5e6f7081",
       "kind": {
         "type": "subnet"
       },
       "name": "dev-private-a",
       "account": "111122223333",
       "region": "us-east-1",
-      "parent": "arn:aws:ec2:us-east-1:111122223333:vpc/vpc-0b2dev",
+      "parent": "arn:aws:ec2:us-east-1:111122223333:vpc/vpc-0b2d3f4051627384a",
       "aliases": [],
       "app": null,
       "env": {
@@ -643,14 +651,14 @@
       "health": "unknown"
     },
     {
-      "id": "arn:aws:ec2:us-east-1:111122223333:subnet/subnet-priv-a",
+      "id": "arn:aws:ec2:us-east-1:111122223333:subnet/subnet-02b3c4d5e6f708192",
       "kind": {
         "type": "subnet"
       },
       "name": "prod-private-a",
       "account": "111122223333",
       "region": "us-east-1",
-      "parent": "arn:aws:ec2:us-east-1:111122223333:vpc/vpc-0a1prod",
+      "parent": "arn:aws:ec2:us-east-1:111122223333:vpc/vpc-0a1c2e3f405162738",
       "aliases": [],
       "app": null,
       "env": {
@@ -666,14 +674,14 @@
       "health": "unknown"
     },
     {
-      "id": "arn:aws:ec2:us-east-1:111122223333:subnet/subnet-priv-b",
+      "id": "arn:aws:ec2:us-east-1:111122223333:subnet/subnet-03c4d5e6f708192a3",
       "kind": {
         "type": "subnet"
       },
       "name": "prod-private-b",
       "account": "111122223333",
       "region": "us-east-1",
-      "parent": "arn:aws:ec2:us-east-1:111122223333:vpc/vpc-0a1prod",
+      "parent": "arn:aws:ec2:us-east-1:111122223333:vpc/vpc-0a1c2e3f405162738",
       "aliases": [],
       "app": null,
       "env": {
@@ -689,14 +697,14 @@
       "health": "unknown"
     },
     {
-      "id": "arn:aws:ec2:us-east-1:111122223333:subnet/subnet-pub-a",
+      "id": "arn:aws:ec2:us-east-1:111122223333:subnet/subnet-04d5e6f708192a3b4",
       "kind": {
         "type": "subnet"
       },
       "name": "prod-public-a",
       "account": "111122223333",
       "region": "us-east-1",
-      "parent": "arn:aws:ec2:us-east-1:111122223333:vpc/vpc-0a1prod",
+      "parent": "arn:aws:ec2:us-east-1:111122223333:vpc/vpc-0a1c2e3f405162738",
       "aliases": [],
       "app": null,
       "env": {
@@ -712,14 +720,14 @@
       "health": "unknown"
     },
     {
-      "id": "arn:aws:ec2:us-east-1:111122223333:subnet/subnet-pub-b",
+      "id": "arn:aws:ec2:us-east-1:111122223333:subnet/subnet-05e6f708192a3b4c5",
       "kind": {
         "type": "subnet"
       },
       "name": "prod-public-b",
       "account": "111122223333",
       "region": "us-east-1",
-      "parent": "arn:aws:ec2:us-east-1:111122223333:vpc/vpc-0a1prod",
+      "parent": "arn:aws:ec2:us-east-1:111122223333:vpc/vpc-0a1c2e3f405162738",
       "aliases": [],
       "app": null,
       "env": {
@@ -735,7 +743,7 @@
       "health": "unknown"
     },
     {
-      "id": "arn:aws:ec2:us-east-1:111122223333:vpc/vpc-0a1prod",
+      "id": "arn:aws:ec2:us-east-1:111122223333:vpc/vpc-0a1c2e3f405162738",
       "kind": {
         "type": "vpc"
       },
@@ -759,7 +767,7 @@
       "health": "unknown"
     },
     {
-      "id": "arn:aws:ec2:us-east-1:111122223333:vpc/vpc-0b2dev",
+      "id": "arn:aws:ec2:us-east-1:111122223333:vpc/vpc-0b2d3f4051627384a",
       "kind": {
         "type": "vpc"
       },
@@ -790,7 +798,7 @@
       "name": "checkout-api",
       "account": "111122223333",
       "region": "us-east-1",
-      "parent": "arn:aws:ec2:us-east-1:111122223333:vpc/vpc-0b2dev",
+      "parent": "arn:aws:ec2:us-east-1:111122223333:vpc/vpc-0b2d3f4051627384a",
       "aliases": [],
       "app": {
         "value": "checkout",
@@ -814,6 +822,9 @@
           "111122223333.dkr.ecr.us-east-1.amazonaws.com/checkout-api:2026.11.5"
         ],
         "launch_type": "FARGATE",
+        "log_groups": [
+          "/ecs/checkout-api"
+        ],
         "memory": "1024",
         "task_definition": "checkout-api:47"
       },
@@ -827,7 +838,7 @@
       "name": "checkout-api",
       "account": "111122223333",
       "region": "us-east-1",
-      "parent": "arn:aws:ec2:us-east-1:111122223333:vpc/vpc-0a1prod",
+      "parent": "arn:aws:ec2:us-east-1:111122223333:vpc/vpc-0a1c2e3f405162738",
       "aliases": [],
       "app": {
         "value": "checkout",
@@ -866,6 +877,9 @@
           "read_at": null,
           "total": 7.0
         },
+        "log_groups": [
+          "/ecs/checkout-api"
+        ],
         "memory": "2048",
         "metrics": [
           {
@@ -940,7 +954,7 @@
           }
         ],
         "security_groups": [
-          "arn:aws:ec2:us-east-1:111122223333:security-group/sg-api"
+          "arn:aws:ec2:us-east-1:111122223333:security-group/sg-0b2c3d4e5f6071829"
         ],
         "subnets": [
           "prod-private-a",
@@ -958,7 +972,7 @@
       "name": "checkout-alb",
       "account": "111122223333",
       "region": "us-east-1",
-      "parent": "arn:aws:ec2:us-east-1:111122223333:vpc/vpc-0a1prod",
+      "parent": "arn:aws:ec2:us-east-1:111122223333:vpc/vpc-0a1c2e3f405162738",
       "aliases": [],
       "app": {
         "value": "checkout",
@@ -1092,7 +1106,7 @@
         ],
         "scheme": "internet-facing",
         "security_groups": [
-          "arn:aws:ec2:us-east-1:111122223333:security-group/sg-alb"
+          "arn:aws:ec2:us-east-1:111122223333:security-group/sg-0a1b2c3d4e5f60718"
         ],
         "subnets": [
           "prod-public-a",
@@ -1110,7 +1124,7 @@
       "name": "search-products",
       "account": "111122223333",
       "region": "us-east-1",
-      "parent": "arn:aws:ec2:us-east-1:111122223333:vpc/vpc-0a1prod",
+      "parent": "arn:aws:ec2:us-east-1:111122223333:vpc/vpc-0a1c2e3f405162738",
       "aliases": [],
       "app": {
         "value": "search",
@@ -1515,20 +1529,20 @@
               "arn:aws:apigateway:us-east-1::/restapis/a1b2c3search",
               "arn:aws:cloudfront::111122223333:distribution/E2CHECKOUT",
               "arn:aws:dynamodb:us-east-1:111122223333:table/BillingStack-prod-InvoicesTable7D1E0A-1ABC",
-              "arn:aws:ec2:us-east-1:111122223333:eip/eipalloc-0legacy",
-              "arn:aws:ec2:us-east-1:111122223333:instance/i-0reports7a1",
-              "arn:aws:ec2:us-east-1:111122223333:natgateway/nat-0legacy",
-              "arn:aws:ec2:us-east-1:111122223333:security-group/sg-alb",
-              "arn:aws:ec2:us-east-1:111122223333:security-group/sg-api",
-              "arn:aws:ec2:us-east-1:111122223333:security-group/sg-db",
-              "arn:aws:ec2:us-east-1:111122223333:security-group/sg-migration",
-              "arn:aws:ec2:us-east-1:111122223333:subnet/subnet-dev-a",
-              "arn:aws:ec2:us-east-1:111122223333:subnet/subnet-priv-a",
-              "arn:aws:ec2:us-east-1:111122223333:subnet/subnet-priv-b",
-              "arn:aws:ec2:us-east-1:111122223333:subnet/subnet-pub-a",
-              "arn:aws:ec2:us-east-1:111122223333:subnet/subnet-pub-b",
-              "arn:aws:ec2:us-east-1:111122223333:vpc/vpc-0a1prod",
-              "arn:aws:ec2:us-east-1:111122223333:vpc/vpc-0b2dev",
+              "arn:aws:ec2:us-east-1:111122223333:eip/eipalloc-0a2b4c6d8e0f1a3b5",
+              "arn:aws:ec2:us-east-1:111122223333:instance/i-0a7b1c2d3e4f50617",
+              "arn:aws:ec2:us-east-1:111122223333:natgateway/nat-0f1e2d3c4b5a69788",
+              "arn:aws:ec2:us-east-1:111122223333:security-group/sg-0a1b2c3d4e5f60718",
+              "arn:aws:ec2:us-east-1:111122223333:security-group/sg-0b2c3d4e5f6071829",
+              "arn:aws:ec2:us-east-1:111122223333:security-group/sg-0c3d4e5f60718293a",
+              "arn:aws:ec2:us-east-1:111122223333:security-group/sg-0d4e5f60718293a4b",
+              "arn:aws:ec2:us-east-1:111122223333:subnet/subnet-01a2b3c4d5e6f7081",
+              "arn:aws:ec2:us-east-1:111122223333:subnet/subnet-02b3c4d5e6f708192",
+              "arn:aws:ec2:us-east-1:111122223333:subnet/subnet-03c4d5e6f708192a3",
+              "arn:aws:ec2:us-east-1:111122223333:subnet/subnet-04d5e6f708192a3b4",
+              "arn:aws:ec2:us-east-1:111122223333:subnet/subnet-05e6f708192a3b4c5",
+              "arn:aws:ec2:us-east-1:111122223333:vpc/vpc-0a1c2e3f405162738",
+              "arn:aws:ec2:us-east-1:111122223333:vpc/vpc-0b2d3f4051627384a",
               "arn:aws:ecs:us-east-1:111122223333:service/dev-cluster/checkout-api",
               "arn:aws:ecs:us-east-1:111122223333:service/prod-cluster/checkout-api",
               "arn:aws:elasticloadbalancing:us-east-1:111122223333:loadbalancer/app/checkout-alb/50dc6c495c0c9188",
@@ -1538,7 +1552,7 @@
               "arn:aws:iam::111122223333:role/checkout-api-task-role",
               "arn:aws:iam::111122223333:role/ci-deploy-2023",
               "arn:aws:iam::111122223333:role/reports-worker-role",
-              "arn:aws:kms:us-east-1:111122223333:key/1f2e3d4c-data",
+              "arn:aws:kms:us-east-1:111122223333:key/1f2e3d4c-5b6a-4789-90ab-cdef01234567",
               "arn:aws:lambda:us-east-1:111122223333:function:BillingStack-prod-InvoiceProcessor9F3A21-XK2",
               "arn:aws:lambda:us-east-1:111122223333:function:BillingStack-prod-PdfRenderer4B7C11-QW8",
               "arn:aws:lambda:us-east-1:111122223333:function:checkout-email-sender",
@@ -1762,7 +1776,7 @@
       "health": "unknown"
     },
     {
-      "id": "arn:aws:kms:us-east-1:111122223333:key/1f2e3d4c-data",
+      "id": "arn:aws:kms:us-east-1:111122223333:key/1f2e3d4c-5b6a-4789-90ab-cdef01234567",
       "kind": {
         "type": "kms_key"
       },
@@ -1847,6 +1861,9 @@
           "read_at": null,
           "total": 26.0
         },
+        "log_groups": [
+          "/aws/lambda/BillingStack-prod-InvoiceProcessor9F3A21-XK2"
+        ],
         "memory_mb": 512,
         "metrics": [
           {
@@ -2019,6 +2036,9 @@
         "aws:cloudformation:stack-name": "BillingStack-prod"
       },
       "attrs": {
+        "log_groups": [
+          "/aws/lambda/BillingStack-prod-PdfRenderer4B7C11-QW8"
+        ],
         "memory_mb": 1024,
         "metrics": [
           {
@@ -2156,6 +2176,9 @@
         "env": "prod"
       },
       "attrs": {
+        "log_groups": [
+          "/aws/lambda/checkout-email-sender"
+        ],
         "memory_mb": 256,
         "metrics": [
           {
@@ -2286,6 +2309,9 @@
           "days": 14,
           "total": 0
         },
+        "log_groups": [
+          "/aws/lambda/legacy-export-job"
+        ],
         "memory_mb": 1024,
         "metrics": [
           {
@@ -2336,7 +2362,7 @@
       "name": "report-generator",
       "account": "111122223333",
       "region": "us-east-1",
-      "parent": "arn:aws:ec2:us-east-1:111122223333:vpc/vpc-0b2dev",
+      "parent": "arn:aws:ec2:us-east-1:111122223333:vpc/vpc-0b2d3f4051627384a",
       "aliases": [],
       "app": {
         "value": "reporting",
@@ -2353,6 +2379,9 @@
         "env": "dev"
       },
       "attrs": {
+        "log_groups": [
+          "/aws/lambda/report-generator"
+        ],
         "runtime": "python3.12"
       },
       "health": "unknown"
@@ -2365,7 +2394,7 @@
       "name": "search-indexer",
       "account": "111122223333",
       "region": "us-east-1",
-      "parent": "arn:aws:ec2:us-east-1:111122223333:vpc/vpc-0a1prod",
+      "parent": "arn:aws:ec2:us-east-1:111122223333:vpc/vpc-0a1c2e3f405162738",
       "aliases": [],
       "app": {
         "value": "search",
@@ -2379,6 +2408,9 @@
       },
       "tags": {},
       "attrs": {
+        "log_groups": [
+          "/aws/lambda/search-indexer"
+        ],
         "memory_mb": 2048,
         "metrics": [
           {
@@ -2503,7 +2535,7 @@
       "name": "search-query-handler",
       "account": "111122223333",
       "region": "us-east-1",
-      "parent": "arn:aws:ec2:us-east-1:111122223333:vpc/vpc-0a1prod",
+      "parent": "arn:aws:ec2:us-east-1:111122223333:vpc/vpc-0a1c2e3f405162738",
       "aliases": [],
       "app": {
         "value": "search",
@@ -2517,6 +2549,9 @@
       },
       "tags": {},
       "attrs": {
+        "log_groups": [
+          "/aws/lambda/search-query-handler"
+        ],
         "memory_mb": 1024,
         "metrics": [
           {
@@ -2641,7 +2676,7 @@
       "name": "checkout-orders-db",
       "account": "111122223333",
       "region": "us-east-1",
-      "parent": "arn:aws:ec2:us-east-1:111122223333:vpc/vpc-0a1prod",
+      "parent": "arn:aws:ec2:us-east-1:111122223333:vpc/vpc-0a1c2e3f405162738",
       "aliases": [],
       "app": {
         "value": "checkout",
@@ -2742,7 +2777,7 @@
         ],
         "multi_az": true,
         "security_groups": [
-          "arn:aws:ec2:us-east-1:111122223333:security-group/sg-db"
+          "arn:aws:ec2:us-east-1:111122223333:security-group/sg-0c3d4e5f60718293a"
         ],
         "subnet_group": "checkout-db",
         "subnets": [
@@ -2760,7 +2795,7 @@
       "name": "checkout-orders-db-dev",
       "account": "111122223333",
       "region": "us-east-1",
-      "parent": "arn:aws:ec2:us-east-1:111122223333:vpc/vpc-0b2dev",
+      "parent": "arn:aws:ec2:us-east-1:111122223333:vpc/vpc-0b2d3f4051627384a",
       "aliases": [],
       "app": {
         "value": "checkout",
@@ -3069,34 +3104,34 @@
             "key": "backlog",
             "label": "Messages waiting",
             "stat": "Maximum",
-            "summary": 3.5,
+            "summary": 4.0,
             "summary_label": "latest",
             "unit": "count",
             "values": [
-              2.5,
-              1.7,
-              1.2,
+              3.0,
+              2.0,
               1.0,
-              1.2,
-              1.7,
-              2.5,
-              3.5,
-              4.7,
+              1.0,
+              1.0,
+              2.0,
+              3.0,
+              4.0,
+              5.0,
               6.0,
-              7.3,
-              8.5,
-              9.5,
-              10.3,
-              10.8,
+              7.0,
+              9.0,
+              10.0,
+              10.0,
               11.0,
-              10.8,
-              10.3,
-              9.5,
-              8.5,
-              7.3,
+              11.0,
+              11.0,
+              10.0,
+              10.0,
+              9.0,
+              7.0,
               6.0,
-              4.7,
-              3.5
+              5.0,
+              4.0
             ]
           },
           {
@@ -3207,34 +3242,34 @@
             "key": "backlog",
             "label": "Messages waiting",
             "stat": "Maximum",
-            "summary": 1.5,
+            "summary": 2.0,
             "summary_label": "latest",
             "unit": "count",
             "values": [
-              0.9,
-              0.4,
-              0.1,
+              1.0,
               0.0,
-              0.1,
-              0.4,
-              0.9,
-              1.5,
-              2.2,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              1.0,
+              2.0,
+              2.0,
               3.0,
-              3.8,
-              4.5,
-              5.1,
-              5.6,
-              5.9,
+              4.0,
+              5.0,
+              5.0,
               6.0,
-              5.9,
-              5.6,
-              5.1,
-              4.5,
-              3.8,
+              6.0,
+              6.0,
+              6.0,
+              6.0,
+              5.0,
+              5.0,
+              4.0,
               3.0,
-              2.2,
-              1.5
+              2.0,
+              2.0
             ]
           },
           {
@@ -3509,7 +3544,7 @@
       ]
     },
     {
-      "from": "arn:aws:ec2:us-east-1:111122223333:instance/i-0reports7a1",
+      "from": "arn:aws:ec2:us-east-1:111122223333:instance/i-0a7b1c2d3e4f50617",
       "to": "arn:aws:iam::111122223333:role/reports-worker-role",
       "kind": "assumes_role",
       "evidence": [
@@ -3522,7 +3557,7 @@
       ]
     },
     {
-      "from": "arn:aws:ec2:us-east-1:111122223333:instance/i-0reports7a1",
+      "from": "arn:aws:ec2:us-east-1:111122223333:instance/i-0a7b1c2d3e4f50617",
       "to": "arn:aws:s3:::reports-output",
       "kind": "writes",
       "evidence": [
@@ -3530,12 +3565,12 @@
           "kind": "permitted",
           "source": "iam:role/reports-worker-role",
           "detail": "reports-worker-inline: s3:PutObject",
-          "seen_at": "2026-12-15T18:33:51.136894Z"
+          "seen_at": "2026-12-24T19:39:48.911869Z"
         }
       ]
     },
     {
-      "from": "arn:aws:ec2:us-east-1:111122223333:instance/i-0reports7a1",
+      "from": "arn:aws:ec2:us-east-1:111122223333:instance/i-0a7b1c2d3e4f50617",
       "to": "arn:aws:s3:::reports-uploads",
       "kind": "reads",
       "evidence": [
@@ -3543,12 +3578,12 @@
           "kind": "permitted",
           "source": "iam:role/reports-worker-role",
           "detail": "reports-worker-inline: s3:GetObject",
-          "seen_at": "2026-12-15T18:33:51.136911Z"
+          "seen_at": "2026-12-24T19:39:48.911886Z"
         }
       ]
     },
     {
-      "from": "arn:aws:ec2:us-east-1:111122223333:instance/i-0reports7a1",
+      "from": "arn:aws:ec2:us-east-1:111122223333:instance/i-0a7b1c2d3e4f50617",
       "to": "arn:aws:sqs:us-east-1:111122223333:reports-jobs",
       "kind": "reads",
       "evidence": [
@@ -3556,13 +3591,13 @@
           "kind": "permitted",
           "source": "iam:role/reports-worker-role",
           "detail": "reports-worker-inline: sqs:ReceiveMessage",
-          "seen_at": "2026-12-15T18:33:51.136920Z"
+          "seen_at": "2026-12-24T19:39:48.911893Z"
         }
       ]
     },
     {
-      "from": "arn:aws:ec2:us-east-1:111122223333:security-group/sg-alb",
-      "to": "arn:aws:ec2:us-east-1:111122223333:security-group/sg-api",
+      "from": "arn:aws:ec2:us-east-1:111122223333:security-group/sg-0a1b2c3d4e5f60718",
+      "to": "arn:aws:ec2:us-east-1:111122223333:security-group/sg-0b2c3d4e5f6071829",
       "kind": "network_reachable",
       "evidence": [
         {
@@ -3574,8 +3609,8 @@
       ]
     },
     {
-      "from": "arn:aws:ec2:us-east-1:111122223333:security-group/sg-api",
-      "to": "arn:aws:ec2:us-east-1:111122223333:security-group/sg-db",
+      "from": "arn:aws:ec2:us-east-1:111122223333:security-group/sg-0b2c3d4e5f6071829",
+      "to": "arn:aws:ec2:us-east-1:111122223333:security-group/sg-0c3d4e5f60718293a",
       "kind": "network_reachable",
       "evidence": [
         {
@@ -3614,7 +3649,7 @@
           "kind": "permitted",
           "source": "iam:role/checkout-api-task-role",
           "detail": "checkout-api-task-policy: events:PutEvents",
-          "seen_at": "2026-12-15T18:33:51.134199Z"
+          "seen_at": "2026-12-24T19:39:48.909431Z"
         }
       ]
     },
@@ -3671,7 +3706,7 @@
           "kind": "permitted",
           "source": "iam:role/checkout-api-task-role",
           "detail": "checkout-api-task-policy: secretsmanager:GetSecretValue",
-          "seen_at": "2026-12-15T18:33:51.134235Z"
+          "seen_at": "2026-12-24T19:39:48.909476Z"
         }
       ]
     },
@@ -3690,7 +3725,7 @@
           "kind": "permitted",
           "source": "iam:role/checkout-api-task-role",
           "detail": "checkout-api-task-policy: sns:Publish",
-          "seen_at": "2026-12-15T18:33:51.134245Z"
+          "seen_at": "2026-12-24T19:39:48.909488Z"
         }
       ]
     },
@@ -3798,7 +3833,7 @@
           "kind": "permitted",
           "source": "iam:role/billing-invoice-role",
           "detail": "billing-invoice-policy: sqs:ReceiveMessage",
-          "seen_at": "2026-12-15T18:33:51.135530Z"
+          "seen_at": "2026-12-24T19:39:48.910660Z"
         }
       ]
     },
@@ -3927,7 +3962,7 @@
     },
     {
       "from": "arn:aws:rds:us-east-1:111122223333:cluster:checkout-orders-db",
-      "to": "arn:aws:kms:us-east-1:111122223333:key/1f2e3d4c-data",
+      "to": "arn:aws:kms:us-east-1:111122223333:key/1f2e3d4c-5b6a-4789-90ab-cdef01234567",
       "kind": "encrypted_with",
       "evidence": [
         {
@@ -3940,7 +3975,7 @@
     },
     {
       "from": "arn:aws:s3:::billingstack-prod-invoicepdfs3c2b1a-9zz",
-      "to": "arn:aws:kms:us-east-1:111122223333:key/1f2e3d4c-data",
+      "to": "arn:aws:kms:us-east-1:111122223333:key/1f2e3d4c-5b6a-4789-90ab-cdef01234567",
       "kind": "encrypted_with",
       "evidence": [
         {
@@ -4044,7 +4079,7 @@
     },
     {
       "from": "internet",
-      "to": "arn:aws:ec2:us-east-1:111122223333:security-group/sg-alb",
+      "to": "arn:aws:ec2:us-east-1:111122223333:security-group/sg-0a1b2c3d4e5f60718",
       "kind": "network_reachable",
       "evidence": [
         {
@@ -4062,7 +4097,7 @@
       "rule": "full_access_role",
       "severity": "high",
       "title": "Role with full access to everything",
-      "detail": "AdministratorAccess lets it do anything in the account, and GitHub Actions can take it on; nothing has used it in 410 days. Delete it if nothing needs it; otherwise limit it to what its job does."
+      "detail": "AdministratorAccess lets it do anything in the account, and GitHub Actions can assume it; nothing has used it in 410 days. Delete it if nothing needs it; otherwise limit it to what its job does."
     },
     {
       "node": "arn:aws:lambda:us-east-1:111122223333:function:BillingStack-prod-InvoiceProcessor9F3A21-XK2",
@@ -4083,10 +4118,10 @@
       "rule": "cross_env_access",
       "severity": "high",
       "title": "Can access another environment",
-      "detail": "IAM allows it to read checkout-orders-db (dev → prod), but nothing in its configuration does."
+      "detail": "IAM allows it to read checkout-orders-db (dev → prod), but nothing in its configuration does. Remove that permission from its role."
     },
     {
-      "node": "arn:aws:ec2:us-east-1:111122223333:instance/i-0reports7a1",
+      "node": "arn:aws:ec2:us-east-1:111122223333:instance/i-0a7b1c2d3e4f50617",
       "rule": "broad_permission",
       "severity": "medium",
       "title": "Permission covers a whole service",
@@ -4111,7 +4146,7 @@
       "rule": "deprecated_runtime",
       "severity": "medium",
       "title": "Runtime no longer supported",
-      "detail": "python3.9 stopped getting security patches on December 15, 2025. Move it to python3.13 or later."
+      "detail": "python3.9 stopped getting security patches on December 15, 2025. It looks unused: delete it, or move it to python3.13 or later."
     },
     {
       "node": "arn:aws:lambda:us-east-1:111122223333:function:BillingStack-prod-InvoiceProcessor9F3A21-XK2",
@@ -4156,6 +4191,7 @@
         "stages": 1,
         "runs_24h": 124799.99999999999,
         "errors_24h": 0.0,
+        "errors_within_h": null,
         "errors_at": [],
         "unmeasured": [],
         "sync_depth": 2,
@@ -4295,6 +4331,7 @@
         "stages": 3,
         "runs_24h": 43200.0,
         "errors_24h": 37.99939816207958,
+        "errors_within_h": 3,
         "errors_at": [
           {
             "node": "arn:aws:elasticloadbalancing:us-east-1:111122223333:loadbalancer/app/checkout-alb/50dc6c495c0c9188",
@@ -4350,7 +4387,7 @@
         "nodes": [
           "arn:aws:s3:::reports-uploads",
           "arn:aws:sqs:us-east-1:111122223333:reports-jobs",
-          "arn:aws:ec2:us-east-1:111122223333:instance/i-0reports7a1",
+          "arn:aws:ec2:us-east-1:111122223333:instance/i-0a7b1c2d3e4f50617",
           "arn:aws:s3:::reports-output"
         ],
         "hops": [
@@ -4364,14 +4401,14 @@
           },
           {
             "from": "arn:aws:sqs:us-east-1:111122223333:reports-jobs",
-            "to": "arn:aws:ec2:us-east-1:111122223333:instance/i-0reports7a1",
+            "to": "arn:aws:ec2:us-east-1:111122223333:instance/i-0a7b1c2d3e4f50617",
             "kind": "reads",
             "mode": "async",
             "inferred": true,
             "stage": 2
           },
           {
-            "from": "arn:aws:ec2:us-east-1:111122223333:instance/i-0reports7a1",
+            "from": "arn:aws:ec2:us-east-1:111122223333:instance/i-0a7b1c2d3e4f50617",
             "to": "arn:aws:s3:::reports-uploads",
             "kind": "reads",
             "mode": "sync",
@@ -4379,7 +4416,7 @@
             "stage": 2
           },
           {
-            "from": "arn:aws:ec2:us-east-1:111122223333:instance/i-0reports7a1",
+            "from": "arn:aws:ec2:us-east-1:111122223333:instance/i-0a7b1c2d3e4f50617",
             "to": "arn:aws:s3:::reports-output",
             "kind": "writes",
             "mode": "sync",
@@ -4390,9 +4427,10 @@
         "stages": 3,
         "runs_24h": 1080.0,
         "errors_24h": 0.0,
+        "errors_within_h": null,
         "errors_at": [],
         "unmeasured": [
-          "arn:aws:ec2:us-east-1:111122223333:instance/i-0reports7a1"
+          "arn:aws:ec2:us-east-1:111122223333:instance/i-0a7b1c2d3e4f50617"
         ],
         "sync_depth": 0,
         "sync_latency_ms": null,
@@ -4467,6 +4505,7 @@
         "stages": 1,
         "runs_24h": 1.0,
         "errors_24h": 0.0,
+        "errors_within_h": null,
         "errors_at": [],
         "unmeasured": [],
         "sync_depth": 2,
@@ -4498,6 +4537,7 @@
         "stages": 1,
         "runs_24h": null,
         "errors_24h": 0.0,
+        "errors_within_h": null,
         "errors_at": [],
         "unmeasured": [
           "arn:aws:ecs:us-east-1:111122223333:service/dev-cluster/checkout-api"
@@ -4531,6 +4571,7 @@
         "stages": 1,
         "runs_24h": null,
         "errors_24h": 0.0,
+        "errors_within_h": null,
         "errors_at": [],
         "unmeasured": [
           "arn:aws:lambda:us-east-1:111122223333:function:report-generator"
@@ -4550,7 +4591,7 @@
         "limit": "100%"
       },
       {
-        "node": "arn:aws:ec2:us-east-1:111122223333:instance/i-0reports7a1",
+        "node": "arn:aws:ec2:us-east-1:111122223333:instance/i-0a7b1c2d3e4f50617",
         "utilization": 0.68,
         "headroom": 1.4705882352941178,
         "basis": "CPU peaked at 68%",
@@ -4581,7 +4622,7 @@
         "node": "arn:aws:apigateway:us-east-1::/restapis/a1b2c3search",
         "utilization": 0.00021666666666666666,
         "headroom": 4615.384615384616,
-        "basis": "2.2 requests per second at the busiest hour",
+        "basis": "about 2.2 requests per second at the busiest hour",
         "limit": "10,000 rps account throttle, shared"
       },
       {
@@ -4595,14 +4636,14 @@
         "node": "arn:aws:lambda:us-east-1:111122223333:function:checkout-email-sender",
         "utilization": 0.00006133333333333332,
         "headroom": 16304.347826086958,
-        "basis": "about 0.1 concurrent executions at the busiest hour",
+        "basis": "less than 0.1 concurrent executions at the busiest hour",
         "limit": "1000 per account and region, shared"
       },
       {
         "node": "arn:aws:lambda:us-east-1:111122223333:function:BillingStack-prod-PdfRenderer4B7C11-QW8",
         "utilization": 0.0000375,
         "headroom": 26666.666666666668,
-        "basis": "about 0.0 concurrent executions at the busiest hour",
+        "basis": "less than 0.1 concurrent executions at the busiest hour",
         "limit": "1000 per account and region, shared"
       }
     ],
@@ -4611,8 +4652,8 @@
         "kind": "error_origin",
         "priority": "high",
         "title": "Errors start at checkout-api",
-        "detail": "Callers of “Web requests to checkout” see 12 errors a day, through checkout-alb's 5xx; 7 start at checkout-api, and sprawlr sees no cause for the other 5. Most common in checkout-api's logs: “pg: connection pool exhausted (max N connections), waited N ms” (7 of 7 error lines).",
-        "action": "Start with that message in its logs.",
+        "detail": "Callers of “Web requests to checkout” see 12 errors a day (0.03% of runs), through checkout-alb's 5xx; 7 start at checkout-api, and sprawlr sees no cause for the other 5. All of them came in the 3 hours before the scan, 8 in the last one. Most common in checkout-api's logs: “pg: connection pool exhausted (max N connections), waited N ms” (7 of 7 error lines).",
+        "action": "Check the size of its connection pool, that every connection is released, and how many the database accepts.",
         "nodes": [
           "arn:aws:ecs:us-east-1:111122223333:service/prod-cluster/checkout-api",
           "arn:aws:elasticloadbalancing:us-east-1:111122223333:loadbalancer/app/checkout-alb/50dc6c495c0c9188"
@@ -4623,8 +4664,8 @@
         "kind": "error_origin",
         "priority": "high",
         "title": "In the background, errors start at InvoiceProcessor",
-        "detail": "26 errors a day in the background of “Web requests to checkout”, where nobody waits for them. Most common in InvoiceProcessor's logs: “Timeout calling https://api.stripe.com/v1/invoices after N ms” (19 of 26 error lines).",
-        "action": "Start with that message: it is 73% of the error lines.",
+        "detail": "26 errors a day in the background of “Web requests to checkout”, where nobody waits for them. All of them came in the 3 hours before the scan, 14 in the last one. Most common in InvoiceProcessor's logs: “Timeout calling https://api.stripe.com/v1/invoices after N ms” (19 of 26 error lines).",
+        "action": "Check whether what it calls answers in time, and retry a slow answer instead of failing.",
         "nodes": [
           "arn:aws:lambda:us-east-1:111122223333:function:BillingStack-prod-InvoiceProcessor9F3A21-XK2"
         ],
@@ -4633,7 +4674,7 @@
       {
         "kind": "bottleneck",
         "priority": "medium",
-        "title": "checkout-orders-db saturates first",
+        "title": "checkout-orders-db reaches its limit first",
         "detail": "CPU peaked at 80%; it reaches its limit at 1.25× today's traffic. Everything that depends on it slows down or fails with it.",
         "action": "Add a reader for read traffic, move to a larger instance class, or put a cache in front of hot queries.",
         "nodes": [
@@ -4644,11 +4685,11 @@
       {
         "kind": "bottleneck",
         "priority": "medium",
-        "title": "reports-worker saturates first",
+        "title": "reports-worker reaches its limit first",
         "detail": "In “Files uploaded to reports-uploads”, CPU peaked at 68%; it reaches its limit at 1.47× today's traffic. The flow slows down or fails with it.",
         "action": "Put it in an Auto Scaling group with target tracking on CPU, or move to a larger instance type.",
         "nodes": [
-          "arn:aws:ec2:us-east-1:111122223333:instance/i-0reports7a1"
+          "arn:aws:ec2:us-east-1:111122223333:instance/i-0a7b1c2d3e4f50617"
         ],
         "flow": "flow:arn:aws:s3:::reports-uploads"
       },
@@ -4676,28 +4717,6 @@
         "flow": null
       },
       {
-        "kind": "shared_dependency",
-        "priority": "low",
-        "title": "InvoicesTable is on 2 flows",
-        "detail": "DynamoDB table sits on the path of Web requests to checkout, MonthlyClose runs. A slowdown or outage there is felt by all of them.",
-        "action": "Give it alarms on latency and errors, and check the flows degrade gracefully when it is slow.",
-        "nodes": [
-          "arn:aws:dynamodb:us-east-1:111122223333:table/BillingStack-prod-InvoicesTable7D1E0A-1ABC"
-        ],
-        "flow": null
-      },
-      {
-        "kind": "shared_dependency",
-        "priority": "low",
-        "title": "checkout-orders-db-dev is on 2 flows",
-        "detail": "Aurora / RDS cluster sits on the path of Work done by checkout-api (dev), report-generator runs (dev). A slowdown or outage there is felt by all of them, and it runs in a single availability zone.",
-        "action": "Give it alarms on latency and errors, and check the flows degrade gracefully when it is slow.",
-        "nodes": [
-          "arn:aws:rds:us-east-1:111122223333:cluster:checkout-orders-db-dev"
-        ],
-        "flow": null
-      },
-      {
         "kind": "slow_hop",
         "priority": "low",
         "title": "search-query-handler is most of the wait in “API calls to search”",
@@ -4711,27 +4730,27 @@
     ],
     "lifecycle": [
       {
-        "node": "arn:aws:ec2:us-east-1:111122223333:natgateway/nat-0legacy",
+        "node": "arn:aws:ec2:us-east-1:111122223333:natgateway/nat-0f1e2d3c4b5a69788",
         "state": "zombie",
-        "reason": "No activity in the last 24 hours. Check a longer window before removing it.",
+        "reason": "No activity in the last 14 days.",
         "monthly_cost": 32.85
       },
       {
-        "node": "arn:aws:ec2:us-east-1:111122223333:eip/eipalloc-0legacy",
+        "node": "arn:aws:ec2:us-east-1:111122223333:eip/eipalloc-0a2b4c6d8e0f1a3b5",
         "state": "zombie",
-        "reason": "This Elastic IP is not attached to anything.",
+        "reason": "Not attached to anything.",
         "monthly_cost": 3.65
       },
       {
-        "node": "arn:aws:ec2:us-east-1:111122223333:security-group/sg-migration",
+        "node": "arn:aws:ec2:us-east-1:111122223333:security-group/sg-0d4e5f60718293a4b",
         "state": "orphaned",
-        "reason": "No resource uses this security group.",
+        "reason": "Not used by any resource.",
         "monthly_cost": null
       },
       {
         "node": "arn:aws:iam::111122223333:role/ci-deploy-2023",
         "state": "orphaned",
-        "reason": "This role has not been used in 410 days.",
+        "reason": "Not used in 410 days.",
         "monthly_cost": null
       },
       {
@@ -4744,12 +4763,12 @@
   },
   "status": {
     "level": "act_now",
-    "headline": "2 to act on now, 4 to plan for",
+    "headline": "5 to act on now, 6 to plan for",
     "account": "111122223333",
     "counts": {
-      "act_now": 2,
-      "plan_for_it": 4,
-      "good_to_know": 3
+      "act_now": 5,
+      "plan_for_it": 6,
+      "good_to_know": 2
     },
     "items": [
       {
@@ -4771,21 +4790,48 @@
         }
       },
       {
+        "key": "full_access_role:arn:aws:iam::111122223333:role/ci-deploy-2023",
+        "priority": "high",
+        "title": "ci-deploy-2023: Role with full access to everything",
+        "open": {
+          "type": "node",
+          "id": "arn:aws:iam::111122223333:role/ci-deploy-2023"
+        }
+      },
+      {
+        "key": "plaintext_secret:arn:aws:lambda:us-east-1:111122223333:function:BillingStack-prod-InvoiceProcessor9F3A21-XK2",
+        "priority": "high",
+        "title": "InvoiceProcessor: Secret stored as plain text",
+        "open": {
+          "type": "node",
+          "id": "arn:aws:lambda:us-east-1:111122223333:function:BillingStack-prod-InvoiceProcessor9F3A21-XK2"
+        }
+      },
+      {
+        "key": "cross_env_access:arn:aws:lambda:us-east-1:111122223333:function:report-generator",
+        "priority": "high",
+        "title": "report-generator: Can access another environment",
+        "open": {
+          "type": "node",
+          "id": "arn:aws:lambda:us-east-1:111122223333:function:report-generator"
+        }
+      },
+      {
         "key": "bottleneck:arn:aws:rds:us-east-1:111122223333:cluster:checkout-orders-db",
         "priority": "medium",
-        "title": "checkout-orders-db saturates first",
+        "title": "checkout-orders-db reaches its limit first",
         "open": {
           "type": "node",
           "id": "arn:aws:rds:us-east-1:111122223333:cluster:checkout-orders-db"
         }
       },
       {
-        "key": "bottleneck:arn:aws:ec2:us-east-1:111122223333:instance/i-0reports7a1",
+        "key": "bottleneck:arn:aws:ec2:us-east-1:111122223333:instance/i-0a7b1c2d3e4f50617",
         "priority": "medium",
-        "title": "reports-worker saturates first",
+        "title": "reports-worker reaches its limit first",
         "open": {
-          "type": "flow",
-          "id": "flow:arn:aws:s3:::reports-uploads"
+          "type": "node",
+          "id": "arn:aws:ec2:us-east-1:111122223333:instance/i-0a7b1c2d3e4f50617"
         }
       },
       {
@@ -4807,21 +4853,21 @@
         }
       },
       {
-        "key": "shared_dependency:arn:aws:dynamodb:us-east-1:111122223333:table/BillingStack-prod-InvoicesTable7D1E0A-1ABC",
-        "priority": "low",
-        "title": "InvoicesTable is on 2 flows",
+        "key": "broad_permission:arn:aws:ec2:us-east-1:111122223333:instance/i-0a7b1c2d3e4f50617",
+        "priority": "medium",
+        "title": "reports-worker: Permission covers a whole service",
         "open": {
           "type": "node",
-          "id": "arn:aws:dynamodb:us-east-1:111122223333:table/BillingStack-prod-InvoicesTable7D1E0A-1ABC"
+          "id": "arn:aws:ec2:us-east-1:111122223333:instance/i-0a7b1c2d3e4f50617"
         }
       },
       {
-        "key": "shared_dependency:arn:aws:rds:us-east-1:111122223333:cluster:checkout-orders-db-dev",
-        "priority": "low",
-        "title": "checkout-orders-db-dev is on 2 flows",
+        "key": "deprecated_runtime:arn:aws:lambda:us-east-1:111122223333:function:legacy-export-job",
+        "priority": "medium",
+        "title": "legacy-export-job: Runtime no longer supported",
         "open": {
           "type": "node",
-          "id": "arn:aws:rds:us-east-1:111122223333:cluster:checkout-orders-db-dev"
+          "id": "arn:aws:lambda:us-east-1:111122223333:function:legacy-export-job"
         }
       },
       {
@@ -4831,6 +4877,15 @@
         "open": {
           "type": "flow",
           "id": "flow:arn:aws:apigateway:us-east-1::/restapis/a1b2c3search"
+        }
+      },
+      {
+        "key": "unused_permission:arn:aws:lambda:us-east-1:111122223333:function:BillingStack-prod-InvoiceProcessor9F3A21-XK2",
+        "priority": "low",
+        "title": "InvoiceProcessor: Permission not seen in use",
+        "open": {
+          "type": "node",
+          "id": "arn:aws:lambda:us-east-1:111122223333:function:BillingStack-prod-InvoiceProcessor9F3A21-XK2"
         }
       }
     ],
@@ -4849,7 +4904,7 @@
   },
   "changes": {
     "since": "2026-11-22T12:00:00Z",
-    "summary": "1 new resource, 1 removed, 1 setting changed, 2 new things to look at, 1 thing no longer needs attention, 1 new error message",
+    "summary": "1 new resource, 1 removed, 1 setting changed, 2 new things to look at, 1 new error message",
     "added": [
       {
         "id": "arn:aws:s3:::reports-output",
@@ -4888,8 +4943,10 @@
       "Errors start at checkout-api",
       "checkout-order-events can be processed twice"
     ],
-    "attention_resolved": [
-      "Errors come back through checkout-alb"
+    "attention_resolved": [],
+    "new_keys": [
+      "error_origin:arn:aws:ecs:us-east-1:111122223333:service/prod-cluster/checkout-api",
+      "visibility_timeout:arn:aws:sqs:us-east-1:111122223333:checkout-order-events"
     ],
     "level": null,
     "health": [],
@@ -4905,13 +4962,15 @@
         "tag": "attention",
         "label": "Needs attention",
         "text": "Errors start at checkout-api",
-        "id": null
+        "id": null,
+        "key": "error_origin:arn:aws:ecs:us-east-1:111122223333:service/prod-cluster/checkout-api"
       },
       {
         "tag": "attention",
         "label": "Needs attention",
         "text": "checkout-order-events can be processed twice",
-        "id": null
+        "id": null,
+        "key": "visibility_timeout:arn:aws:sqs:us-east-1:111122223333:checkout-order-events"
       },
       {
         "tag": "error",
@@ -4936,12 +4995,6 @@
         "label": "Changed",
         "text": "InvoiceProcessor: Timeout (s) 5 → 60",
         "id": "arn:aws:lambda:us-east-1:111122223333:function:BillingStack-prod-InvoiceProcessor9F3A21-XK2"
-      },
-      {
-        "tag": "resolved",
-        "label": "Resolved",
-        "text": "Errors come back through checkout-alb",
-        "id": null
       }
     ]
   }

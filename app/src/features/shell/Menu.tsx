@@ -10,7 +10,7 @@ interface Props {
   handle?: RefObject<HTMLDetailsElement | null>;
 }
 
-/** A button that opens a small panel; Escape or a click outside closes it. */
+/** A button that opens a small panel; Escape, a click outside or a choice marked `data-closes` closes it. */
 export function Menu({ label, className, align = "left", children, handle }: Props) {
   const own = useRef<HTMLDetailsElement>(null);
   const ref = handle ?? own;
@@ -33,7 +33,17 @@ export function Menu({ label, className, align = "left", children, handle }: Pro
   return (
     <details ref={ref} className={`menu${className ? ` ${className}` : ""}`}>
       <summary className="menu__btn">{label}</summary>
-      <div className={`menu__panel menu__panel--${align}`}>{children}</div>
+      <div
+        className={`menu__panel menu__panel--${align}`}
+        onClick={(e) => {
+          if (!(e.target as Element).closest("[data-closes]")) return;
+          // What the choice opened gives the focus back to the button, not to a menu no longer there.
+          ref.current!.open = false;
+          ref.current!.querySelector("summary")!.focus();
+        }}
+      >
+        {children}
+      </div>
     </details>
   );
 }

@@ -187,7 +187,7 @@ The flow is the unit people reason about, so analysis happens per flow.
 
 **Logs.** sprawlr knows every log group of every hop (Lambda, ECS `awslogs` configuration, API Gateway and ALB access logs), so it can run one CloudWatch Logs Insights query **across a flow** and fingerprint errors into templates: "3 error patterns in the last 24 h; 82% are Stripe timeouts in InvoiceProcessor". Queries are time-boxed and opt-in because Logs Insights bills per GB scanned.
 
-**What if.** Utilisation per hop (Lambda concurrency, DynamoDB capacity, RDS CPU and connections, consumer throughput) scaled by a traffic factor: "at 2× traffic, orders-db saturates first; at 3×, Lambda concurrency".
+**What if.** Utilisation per hop (Lambda concurrency, DynamoDB capacity, RDS CPU and connections, consumer throughput) scaled by a traffic factor: "at 2× traffic, orders-db reaches its limit first; at 3×, Lambda concurrency".
 
 **Change correlation.** CloudTrail write events on the flow's resources overlaid on its metrics: "p95 doubled six minutes after `UpdateFunctionCode` on InvoiceProcessor". Shown as correlation, never as cause.
 

@@ -1,14 +1,18 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   buildIndex,
   canvasModel,
+  connect,
+  connectionChoices,
   designFrom,
   designSnapshot,
   emptyDesign,
   startingFrom,
   type StartNote,
   startableApps,
+  joining,
   litBy,
+  pairId,
   parseDesign,
   type Design,
   type Index,
@@ -20,19 +24,26 @@ import {
   type Signal,
 } from "../canvas/CanvasView";
 import { useBackend } from "../../platform";
+import { changedIn } from "./changed";
 import { DesignPanel, type Change } from "./DesignPanel";
+import { DragToConnect } from "./DragToConnect";
+import { EmptySheet } from "./EmptySheet";
 import {
   record,
   redo,
+  resumed,
   startHistory,
   undo,
   wouldRedo,
   wouldUndo,
+  type History,
 } from "./history";
 
 const NO_BADGES = new Map<string, number[]>();
 const NO_SIGNALS = new Map<string, Signal>();
 const NO_LINES = new Set<string>();
+/** The drawing and its steps back as they were left, while the app stays open: coming back can still undo. */
+let left: History<Design> | null = null;
 
 function usualRegion(ix: Index): string {
   const count = new Map<string, number>();
@@ -48,6 +59,9 @@ interface Props {
   account: Index;
   apps: string[];
   env: string | null;
+  /** The app to start the drawing from, when it was opened from that app; `onBegun` once it has. */
+  startWith?: string | null;
+  onBegun?: () => void;
   selected: string | null;
   onSelect: (id: string | null) => void;
   /** The side panel covers this much of the canvas. */
@@ -61,6 +75,8 @@ export function DesignStage({
   account,
   apps,
   env,
+  startWith,
+  onBegun,
   selected,
   onSelect,
   coveredRight,
@@ -71,12 +87,17 @@ export function DesignStage({
   // The drawing stays on this device until it is cleared.
   // Every change can be undone, several steps back; one that loses work (a removal, clearing,
   // starting over) offers the way back at once, instead of asking first.
-  const [history, setHistory] = useState(() =>
-    startHistory<Design>(
-      parseDesign(backend.keptDesign() ?? "") ??
-        emptyDesign(usualRegion(account)),
-    ),
+  const [history, setHistory] = useState(
+    () =>
+      resumed(left, backend.keptDesign()) ??
+      startHistory<Design>(
+        parseDesign(backend.keptDesign() ?? "") ??
+          emptyDesign(usualRegion(account)),
+      ),
   );
+  useEffect(() => {
+    left = history;
+  }, [history]);
   const design = history.present;
   useEffect(
     () => backend.keepDesign(JSON.stringify(design)),
@@ -96,11 +117,10 @@ export function DesignStage({
   }, [history]);
   const stepForward = useCallback(() => {
     const again = wouldRedo(history);
-    if (again?.kind === "start" && again.app)
-      setStarted({ app: again.app, ...startingFrom(account, again.app, env) });
+    if (again?.started) setStarted(again.started);
     else if (again && again.kind !== "remove") setStarted(null);
     setHistory(redo);
-  }, [history, account, env]);
+  }, [history]);
   // Cmd+Z and Shift+Cmd+Z (Ctrl+Z, Ctrl+Y) step through the drawing; in a field they undo the typing.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -129,7 +149,7 @@ export function DesignStage({
   // Every component drawn gets its own tile: nothing of a design is folded into a group.
   const model = useMemo(
     () =>
-      canvasModel(ix, { env: null, flows: [], open: new Set(ix.byId.keys()) }),
+      canvasModel(ix, { env: null, flows: [], whole: true }),
     [ix],
   );
   // Only the apps a drawing can redraw mostly and connected, the best first.
@@ -141,10 +161,16 @@ export function DesignStage({
   const [framing, setFraming] = useState<Framing>({ ids: null, key: 0 });
 
   // The drawing changes shape (a component or a connection added or removed, another start): it is
-  // framed again. A rename keeps the view.
+  // framed again, or slid to what changed once the person has moved it. A rename keeps the view.
   const count = design.components.length;
   const shape = `${design.components.map((c) => `${c.id}:${c.kind}`).join(",")}|${design.connections.map((c) => `${c.from}>${c.to}`).join(",")}`;
-  useEffect(() => setFraming((f) => ({ ids: null, key: f.key + 1 })), [shape]);
+  const drawn = useRef(design);
+  useEffect(() => {
+    const changed = changedIn(drawn.current, design);
+    drawn.current = design;
+    setFraming((f) => ({ ids: null, key: f.key + 1, changed }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the drawing changes shape
+  }, [shape]);
   useEffect(() => {
     if (selected) setLine(null);
   }, [selected]);
@@ -169,7 +195,17 @@ export function DesignStage({
   // A component picked lights what it talks to, and what the connection offered would join it to;
   // otherwise every line says what it does.
   const [proposed, setProposed] = useState<string | null>(null);
+  // While a line is dragged out of a component, what it can reach stays lit.
+  const [dragged, setDragged] = useState<string | null>(null);
   const lit: Lit | null = useMemo(() => {
+    if (dragged)
+      return {
+        tiles: new Set([
+          dragged,
+          ...connectionChoices(design, dragged).flatMap((c) => [c.from, c.to]),
+        ]),
+        lines: new Set(),
+      };
     const l =
       selected && ix.byId.has(selected)
         ? litBy(model, ix, { node: selected })
@@ -182,7 +218,7 @@ export function DesignStage({
           labels: true,
         }
       : null;
-  }, [selected, proposed, model, ix]);
+  }, [selected, proposed, dragged, design, model, ix]);
   const picked = line ? model.lines.find((l) => l.id === line) : undefined;
   // Stable, so the diagram's tiles aren't rebuilt on every render.
   const pickLine = useCallback(
@@ -192,43 +228,87 @@ export function DesignStage({
     },
     [onSelect],
   );
+  // Why a line dragged to a component drew nothing, for a moment.
+  const [refused, setRefused] = useState<string | null>(null);
+  useEffect(() => {
+    if (!refused) return;
+    const t = setTimeout(() => setRefused(null), 6000);
+    return () => clearTimeout(t);
+  }, [refused]);
+  const drop = (a: string, b: string) => {
+    const { choice, why } = joining(design, a, b);
+    setRefused(why);
+    if (!choice) return;
+    change(connect(design, choice.from, choice.to, choice.verb));
+    // Its card says what was drawn, and offers the other way there is.
+    pickLine(pairId(choice.from, choice.to));
+  };
+  const say = (a: string, b: string) => {
+    const { choice, why } = joining(design, a, b);
+    return { text: choice?.text ?? why ?? "", ok: !!choice };
+  };
   const pickComponent = useCallback(
-    (id: string | null) =>
-      onSelect(id && ix.byId.has(id) && id !== "internet" ? id : null),
+    (id: string) =>
+      onSelect(ix.byId.has(id) && id !== "internet" ? id : null),
     [onSelect, ix],
   );
+  const letGo = useCallback(() => onSelect(null), [onSelect]);
+  const startFrom = (app: string) => {
+    const note = { app, ...startingFrom(account, app, env) };
+    change(designFrom(account, app, env), {
+      // The note under it says the rest: only a drawing it replaced is worth a word beside Undo.
+      said: count ? `Started from ${app}, in place of your drawing` : "",
+      kind: "start",
+      started: note,
+    });
+    setStarted(note);
+    onSelect(null);
+  };
+  const begun = useRef(false);
+  useEffect(() => {
+    if (!startWith || begun.current) return;
+    begun.current = true;
+    startFrom(startWith);
+    onBegun?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, as the drawing opens
+  }, []);
 
   return (
     <>
       {count === 0 ? (
-        <div className="empty empty--design">
-          <p>
-            Add a component in the panel to start: an API, a function, a queue,
-            a table…
-          </p>
-        </div>
+        <EmptySheet />
       ) : (
-        <CanvasView
-          model={model}
-          lit={lit}
-          flow={false}
-          badges={NO_BADGES}
-          hotLine={null}
-          selected={selected}
-          blast={null}
-          failing={NO_LINES}
-          selectedLine={line}
-          signals={NO_SIGNALS}
-          onPickLine={pickLine}
-          framing={framing}
-          coveredRight={coveredRight}
-          coveredBottom={coveredBottom}
-          onPick={pickComponent}
-          onOpenGroup={() => {}}
-          labelled
-          looseRows={3}
-          onReframe={() => setFraming((f) => ({ ids: null, key: f.key + 1 }))}
-        />
+        <DragToConnect
+          connects={(id) => design.components.some((c) => c.id === id)}
+          say={say} onDrag={setDragged} onDrop={drop}>
+          <CanvasView
+            model={model}
+            lit={lit}
+            flow={false}
+            badges={NO_BADGES}
+            hotLine={null}
+            selected={selected}
+            blast={null}
+            failing={NO_LINES}
+            selectedLine={line}
+            signals={NO_SIGNALS}
+            onPickLine={pickLine}
+            framing={framing}
+            coveredRight={coveredRight}
+            coveredBottom={coveredBottom}
+            onPick={pickComponent}
+            onLetGo={letGo}
+            onOpenGroup={() => {}}
+            labelled
+            looseRows={3}
+            onFit={() => setFraming((f) => ({ ids: null, key: f.key + 1 }))}
+          />
+        </DragToConnect>
+      )}
+      {refused && (
+        <p className="notice small" role="status">
+          {refused}
+        </p>
       )}
       <div className="sidepanel sidepanel--wide">
         <DesignPanel
@@ -239,15 +319,7 @@ export function DesignStage({
           line={picked ? { from: picked.from, to: picked.to } : null}
           onLineDone={() => setLine(null)}
           apps={startable}
-          onStartFrom={(app) => {
-            change(designFrom(account, app, env), {
-              said: `Started from ${app}`,
-              kind: "start",
-              app,
-            });
-            setStarted({ app, ...startingFrom(account, app, env) });
-            onSelect(null);
-          }}
+          onStartFrom={startFrom}
           started={started}
           onStartedSeen={() => setStarted(null)}
           undo={history.loss}

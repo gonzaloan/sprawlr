@@ -1,6 +1,6 @@
 {
   "AWSTemplateFormatVersion": "2010-09-09",
-  "Description": "The whole account: written by sprawlr on 2026-12-15 from the configuration of account 111122223333. Every resource is kept if it is removed from the stack.",
+  "Description": "The whole account: written by sprawlr on 2026-12-24 from the configuration of account 111122223333. Every resource is kept if it is removed from the stack.",
   "Parameters": {
     "ReportGeneratorCodeS3Bucket": {
       "Description": "CodeS3Bucket of report-generator: AWS never returns it. Set it to what you deploy.",
@@ -217,9 +217,9 @@
         "ImageId": "ami-0c1a2b3c4d5e6f708",
         "InstanceType": "m6i.large",
         "SecurityGroupIds": [
-          "sg-api"
+          "sg-0b2c3d4e5f6071829"
         ],
-        "SubnetId": "subnet-priv-a",
+        "SubnetId": "subnet-02b3c4d5e6f708192",
         "Tags": [
           {
             "Key": "app",

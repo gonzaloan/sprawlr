@@ -1,4 +1,5 @@
 import { EVIDENCE_LABEL, displayName, evidenceSource, flowLabel, strength, type ArchEdge, type Connection, type Index } from "../../domain";
+import { CloseButton } from "../../ui/CloseButton";
 
 interface Props {
   ix: Index;
@@ -47,9 +48,7 @@ export function ConnectionPanel({ ix, connection, env, onNode, onFlow, onClose, 
           </h2>
         </div>
         {onClose && (
-          <button className="panel__close" aria-label="Close" onClick={onClose}>
-            ×
-          </button>
+          <CloseButton label="Close" onClick={onClose} />
         )}
       </header>
 

@@ -76,11 +76,14 @@ pub struct Row {
     pub text: String,
     /// A resource to open, when the row is about one that still exists.
     pub id: Option<NodeId>,
+    /// The item of "what needs attention" it is, so a view that lists that item doesn't say it twice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
 }
 
 /// Insight kinds and finding rules that depend on telemetry: when only one of the two reads
 /// measured health, their coming and going says nothing about the account.
-const MEASURED: [&str; 5] = ["alarm", "metric_alert", "error_origin", "bottleneck", "slow_hop"];
+const MEASURED: [&str; 4] = ["metric_alert", "error_origin", "bottleneck", "slow_hop"];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Changes {
@@ -101,6 +104,9 @@ pub struct Changes {
     /// appeared, and that went away.
     pub attention_new: Vec<String>,
     pub attention_resolved: Vec<String>,
+    /// What tells apart each of the new ones above: two environments can have one said the same.
+    #[serde(default)]
+    pub new_keys: Vec<String>,
     /// The tray level before and after, when it moved.
     pub level: Option<(Level, Level)>,
     pub health: Vec<HealthChange>,
@@ -132,8 +138,18 @@ impl Changes {
     /// Every change as one list, most telling first: what needs attention now, new errors,
     /// health, then structure, then what got better.
     pub fn rows(&self) -> Vec<Row> {
-        let row =
-            |tag: &str, label: &str, text: String, id: Option<&NodeId>| Row { tag: tag.into(), label: label.into(), text, id: id.cloned() };
+        let row = |tag: &str, label: &str, text: String, id: Option<&NodeId>| Row {
+            tag: tag.into(),
+            label: label.into(),
+            text,
+            id: id.cloned(),
+            key: None,
+        };
+        // The keys of the new findings come first, then those of the rest that needs attention.
+        let item = |label: &str, at: usize, text: &String| Row {
+            key: self.new_keys.get(at).cloned(),
+            ..row("attention", label, text.clone(), None)
+        };
         let health = |h: Health| match h {
             Health::Ok => "OK",
             Health::Warning => "warning",
@@ -141,12 +157,12 @@ impl Changes {
             Health::Unknown => "unknown",
         };
         let mut out = Vec::new();
-        out.extend(self.attention_new.iter().map(|t| row("attention", "Needs attention", t.clone(), None)));
+        out.extend(self.attention_new.iter().enumerate().map(|(i, t)| item("Needs attention", self.findings_new.len() + i, t)));
         out.extend(self.new_errors.iter().map(|t| row("error", "New error", t.clone(), None)));
-        out.extend(self.findings_new.iter().map(|t| row("attention", "New finding", t.clone(), None)));
         out.extend(self.health.iter().map(|h| {
             row("health", "Health", format!("{}: {} → {}", h.resource.name, health(h.before), health(h.after)), Some(&h.resource.id))
         }));
+        out.extend(self.findings_new.iter().enumerate().map(|(i, t)| item("New finding", i, t)));
         out.extend(self.added.iter().map(|i| row("new", "New", format!("{} ({})", i.name, i.kind), Some(&i.id))));
         out.extend(self.removed.iter().map(|i| row("removed", "Removed", format!("{} ({})", i.name, i.kind), None)));
         out.extend(self.settings.iter().map(|x| {
@@ -270,7 +286,9 @@ pub fn compare(before: &Snapshot, after: &Snapshot) -> Option<Changes> {
                 });
             }
         }
-        if telemetry_both && old.health != n.health && old.health != Health::Unknown && n.health != Health::Unknown {
+        // A resource with no alarm read has no health to compare, but one that starts firing on it is news.
+        let either = |h: Health| old.health == h || n.health == h;
+        if telemetry_both && old.health != n.health && (either(Health::Alarm) || !either(Health::Unknown)) {
             health.push(HealthChange { resource: item(n), before: old.health, after: n.health });
         }
         // Only where logs were read both times: a first read is not a burst of new errors.
@@ -288,23 +306,33 @@ pub fn compare(before: &Snapshot, after: &Snapshot) -> Option<Changes> {
     let conn =
         |(from, kind, to): &(NodeId, crate::EdgeKind, NodeId)| Connection { from: name(from), verb: verb(*kind).into(), to: name(to) };
 
-    // Findings by (resource, rule); telemetry-based ones only when both reads measured.
-    let counts = |rule: &str| telemetry_both || !MEASURED.contains(&rule);
-    let findings = |s: &Snapshot| -> BTreeMap<(NodeId, String), String> {
+    // Findings by what tells them apart; telemetry-based ones only when both reads measured. An alarm
+    // that starts or stops firing is a change of health, said there.
+    let counts = |rule: &str| rule != "alarm" && (telemetry_both || !MEASURED.contains(&rule));
+    let findings = |s: &Snapshot| -> BTreeMap<String, String> {
         s.findings
             .iter()
             .filter(|f| counts(&f.rule) && (known(&f.node) || !was.contains_key(&f.node) && !now.contains_key(&f.node)))
-            .map(|f| ((f.node.clone(), f.rule.clone()), format!("{}: {}", name(&f.node), f.title)))
+            .map(|f| (f.key(), format!("{}: {}", name(&f.node), f.title)))
             .collect()
     };
     let (fb, fa) = (findings(before), findings(after));
 
     let (sb, sa) = (before.status_or_compute(), after.status_or_compute());
     let kind_of = |key: &str| key.split(':').next().unwrap_or("").to_string();
-    let items = |s: &crate::status::AccountStatus| -> BTreeMap<String, String> {
-        s.items.iter().filter(|i| counts(&kind_of(&i.key))).map(|i| (i.key.clone(), i.title.clone())).collect()
+    // Findings are compared above, by themselves.
+    let items = |s: &Snapshot, status: &crate::status::AccountStatus| -> BTreeMap<String, String> {
+        let found: BTreeSet<&str> = s.findings.iter().map(|f| f.rule.as_str()).collect();
+        let told = |key: &str| found.contains(kind_of(key).as_str());
+        status.items.iter().filter(|i| counts(&kind_of(&i.key)) && !told(&i.key)).map(|i| (i.key.clone(), i.title.clone())).collect()
     };
-    let (ib, ia) = (items(&sb), items(&sa));
+    let (ib, ia) = (items(before, &sb), items(after, &sa));
+    // Errors now traced to where they start still show where they did: nothing was resolved there.
+    let still_errs = |key: &str| {
+        let errs =
+            |i: &crate::insights::Insight| i.kind == "error_origin" && i.nodes.iter().any(|n| key == format!("error_origin:{}", n.0));
+        after.insights.insights.iter().any(errs)
+    };
     let cost = |s: &Snapshot| s.insights.lifecycle.iter().filter_map(|l| l.monthly_cost).sum::<f64>();
 
     let mut c = Changes {
@@ -318,7 +346,8 @@ pub fn compare(before: &Snapshot, after: &Snapshot) -> Option<Changes> {
         findings_new: fa.iter().filter(|(k, _)| !fb.contains_key(*k)).map(|(_, t)| t.clone()).collect(),
         findings_resolved: fb.iter().filter(|(k, _)| !fa.contains_key(*k)).map(|(_, t)| t.clone()).collect(),
         attention_new: ia.iter().filter(|(k, _)| !ib.contains_key(*k)).map(|(_, t)| t.clone()).collect(),
-        attention_resolved: ib.iter().filter(|(k, _)| !ia.contains_key(*k)).map(|(_, t)| t.clone()).collect(),
+        attention_resolved: ib.iter().filter(|(k, _)| !ia.contains_key(*k) && !still_errs(k)).map(|(_, t)| t.clone()).collect(),
+        new_keys: fa.keys().filter(|k| !fb.contains_key(*k)).chain(ia.keys().filter(|k| !ib.contains_key(*k))).cloned().collect(),
         level: (telemetry_both && sb.level != sa.level).then_some((sb.level, sa.level)),
         health,
         new_errors,
@@ -373,11 +402,23 @@ mod tests {
         let mem = c.settings.iter().find(|s| s.setting == "memory_mb").unwrap();
         assert_eq!((mem.resource.name.as_str(), mem.after.as_str()), ("InvoiceProcessor", "2048"));
         assert!(c.health.iter().any(|h| h.resource.name == "search-indexer" && h.after == Health::Alarm));
-        assert!(c.findings_new.iter().any(|f| f.starts_with("search-indexer: Alarm firing")), "{:?}", c.findings_new);
         assert!(c.cleanup_monthly.0 >= c.cleanup_monthly.1);
         assert!(c.headline().starts_with("1 new resource, 1 removed, 1 setting changed"), "{}", c.headline());
-        assert_eq!(c.rows[0].tag, "attention", "most telling first");
-        assert!(c.attention_new.iter().any(|t| t == "Alarm firing on search-indexer"), "{:?}", c.attention_new);
+        assert_eq!(c.rows[0].tag, "health", "most telling first");
+        let alarms: Vec<&str> = c.rows.iter().map(|r| r.text.as_str()).filter(|t| t.to_lowercase().contains("alarm")).collect();
+        assert_eq!(alarms.len(), 1, "an alarm is said once: {alarms:?}");
+    }
+
+    #[test]
+    fn a_first_alarm_on_a_resource_is_told() {
+        let mut before = demo();
+        let bucket = before.nodes.iter_mut().find(|n| n.name == "reports-output").unwrap();
+        bucket.health = Health::Unknown;
+        let quiet = bucket.id.clone();
+        let mut g = crate::ArchGraph::from_snapshot(&before);
+        g.node_mut(&quiet).unwrap().health = Health::Alarm;
+        let c = compare(&before, &g.snapshot()).unwrap();
+        assert_eq!(c.health.iter().map(|h| &h.resource.id).collect::<Vec<_>>(), [&quiet]);
     }
 
     #[test]
@@ -408,6 +449,22 @@ mod tests {
         extra.account = Some("111122223333".into());
         wider.nodes.push(extra);
         assert!(compare(&full, &wider).unwrap().added.is_empty());
+    }
+
+    #[test]
+    fn errors_traced_further_in_are_not_resolved_where_they_still_show() {
+        let after = demo();
+        let mut before = after.clone();
+        let origin = after.insights.insights.iter().find(|i| i.kind == "error_origin" && i.nodes.len() > 1).unwrap();
+        // The scan before saw them only at the load balancer.
+        let mut status = after.status_or_compute();
+        let was = status.items.iter_mut().find(|i| i.key == format!("error_origin:{}", origin.nodes[0].0)).unwrap();
+        was.key = format!("error_origin:{}", origin.nodes[1].0);
+        was.title = "Errors come back through checkout-alb".into();
+        before.status = Some(status);
+        let c = compare(&before, &after).unwrap();
+        assert!(c.attention_resolved.is_empty(), "{:?}", c.attention_resolved);
+        assert!(c.attention_new.iter().any(|t| t.contains("checkout-api")), "{:?}", c.attention_new);
     }
 
     #[test]

@@ -79,6 +79,10 @@ export interface Backend {
     /** A design's code is saved to a folder the person picks; otherwise it downloads as a .zip. */
     designToFolder: boolean;
     tray: boolean;
+    /** Opens pages of the AWS console in the person's browser. */
+    openInAws: boolean;
+    /** Reads one component's error lines (Logs Insights). */
+    readErrors: boolean;
     /** Back and Forward (buttons, keyboard, mouse) must be handled by the UI: a browser has its own. */
     historyKeys: boolean;
   };
@@ -87,6 +91,11 @@ export interface Backend {
   listProfiles(): Promise<string[]>;
   scan(req: ScanRequest): Promise<ScanResult>;
   refreshHealth(profile: string | null, snapshot: Snapshot): Promise<ScanResult>;
+  /** Opens a page of the AWS console, and only that, in the person's browser. */
+  openInAws(url: string): Promise<void>;
+  /** Reads the error lines one component of the stored scan wrote in the last day (billed per GB). The new
+   *  snapshot comes through `onSnapshotChanged`; resolves to what could not be read. */
+  readComponentErrors(id: string): Promise<string[]>;
   /** The snapshot to open on start, if one was kept. */
   lastSnapshot(): Promise<Snapshot | null>;
   /** Asks for a folder and writes every page there. Resolves to the folder, or null if cancelled. */

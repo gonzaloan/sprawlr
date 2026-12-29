@@ -1,5 +1,6 @@
 //! Where the server reads its snapshot: the desktop app's last scan, a file, or the demo.
-//! A file is read again when it changes, so a refresh in the app shows up in the next answer.
+//! A file is read again when it changes, so a refresh in the app shows up in the next answer, and with
+//! this version's rules, so what an earlier one got wrong is never handed to an agent.
 
 use sprawlr_domain::Snapshot;
 use std::path::{Path, PathBuf};
@@ -35,7 +36,7 @@ impl Source {
                     anyhow::anyhow!("no scan at {}: {e}. Scan an account in the sprawlr app or with `sprawlr scan`.", path.display())
                 })?;
                 if loaded.as_ref().is_none_or(|l| l.0 != modified) {
-                    *loaded = Some(Box::new((modified, sprawlr_fs::read_snapshot(path)?)));
+                    *loaded = Some(Box::new((modified, sprawlr_app::reread(&sprawlr_fs::read_snapshot(path)?))));
                 }
                 Ok(&loaded.as_ref().expect("just loaded").1)
             }
@@ -58,4 +59,24 @@ pub fn default_path() -> Option<PathBuf> {
 
 pub fn exists(p: &Path) -> bool {
     p.is_file()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_stored_scan_answers_with_the_rules_of_this_version() {
+        let mut old = sprawlr_app::demo::snapshot();
+        let right = old.findings.len();
+        // What an earlier version concluded, and this one no longer does.
+        let mut wrong = old.findings[0].clone();
+        wrong.detail = "Remove a permission it needs.".into();
+        old.findings.push(wrong);
+        let path = std::env::temp_dir().join(format!("sprawlr-mcp-{}.json", std::process::id()));
+        std::fs::write(&path, serde_json::to_string(&old).unwrap()).unwrap();
+        let read = Source::file(path.clone()).snapshot().map(|s| (s.findings.len(), s.taken_at));
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(read.unwrap(), (right, old.taken_at));
+    }
 }

@@ -3,7 +3,8 @@
 
 use crate::ports::{ErrorLogSource, HealthSource, InfraSource, Notifier, Progress, SettingsStore, SnapshotStore, Warnings};
 use sprawlr_domain::status::{news, Notice};
-use sprawlr_domain::{iam, infer::infer, ArchGraph, Snapshot};
+use sprawlr_domain::{iam, infer::infer, ArchGraph, NodeId, Snapshot};
+use std::collections::BTreeSet;
 
 #[derive(Debug, Clone, Copy)]
 pub struct ScanOptions {
@@ -45,7 +46,7 @@ where
         warnings.extend(source.read_health(&mut graph, progress).await?);
     }
     if opts.error_logs {
-        warnings.extend(source.read_errors(&mut graph, progress).await?);
+        warnings.extend(source.read_errors(&mut graph, None, progress).await?);
     }
     finish(graph, warnings, store, Read::Scan, progress)
 }
@@ -59,11 +60,18 @@ impl RefreshOptions {
     /// What a person pressing "Refresh health" expects: error logs again only if this
     /// snapshot has them.
     pub fn like(snapshot: &Snapshot) -> Self {
-        RefreshOptions { error_logs: snapshot.nodes.iter().any(|n| n.attrs.get("log_errors").is_some()) }
+        RefreshOptions { error_logs: !with_errors_read(snapshot).is_empty() }
     }
 }
 
-/// Read health again for a snapshot, without rediscovering the structure.
+/// The components whose error lines this snapshot has: all of them after a scan with error logs on,
+/// or the ones asked for one by one.
+fn with_errors_read(snapshot: &Snapshot) -> BTreeSet<NodeId> {
+    snapshot.nodes.iter().filter(|n| n.attrs.get("log_errors").is_some()).map(|n| n.id.clone()).collect()
+}
+
+/// Read health again for a snapshot, without rediscovering the structure. Error lines are read again
+/// only where they were read before: asking for one component's never starts reading everyone's.
 pub async fn refresh_health<S>(
     source: &S,
     snapshot: &Snapshot,
@@ -77,9 +85,41 @@ where
     let mut graph = ArchGraph::from_snapshot(snapshot);
     let mut warnings = source.read_health(&mut graph, progress).await?;
     if opts.error_logs {
-        warnings.extend(source.read_errors(&mut graph, progress).await?);
+        warnings.extend(source.read_errors(&mut graph, Some(&with_errors_read(snapshot)), progress).await?);
     }
     finish(graph, warnings, store, Read::Refresh { since: snapshot.changes.as_ref().map(|c| c.since) }, progress)
+}
+
+/// The error lines one component wrote in the last day, asked for from its panel. Nothing else is read:
+/// the rest of the snapshot stays as it was, and as old as it was.
+pub async fn read_component_errors<S>(
+    source: &S,
+    snapshot: &Snapshot,
+    component: &NodeId,
+    store: Option<&dyn SnapshotStore>,
+    progress: &Progress,
+) -> anyhow::Result<ScanResult>
+where
+    S: ErrorLogSource + Sync,
+{
+    let mut graph = ArchGraph::from_snapshot(snapshot);
+    let warnings = source.read_errors(&mut graph, Some(&BTreeSet::from([component.clone()])), progress).await?;
+    let snapshot = analysed_as_of(graph, snapshot);
+    if let Some(s) = store {
+        s.save(&snapshot)?;
+    }
+    Ok(ScanResult { snapshot, warnings })
+}
+
+/// A stored scan as this version of sprawlr reads it: apps, environments, flows and findings are worked
+/// out again from what was read then, so an update shows without scanning again. Nothing is read from AWS.
+pub fn reread(snapshot: &Snapshot) -> Snapshot {
+    analysed_as_of(ArchGraph::from_snapshot(snapshot), snapshot)
+}
+
+fn analysed_as_of(mut graph: ArchGraph, read: &Snapshot) -> Snapshot {
+    infer(&mut graph);
+    Snapshot { changes: read.changes.clone(), ..graph.snapshot_at(read.taken_at) }
 }
 
 /// One background refresh: health only (never discovery, never error logs, which bill per
@@ -97,7 +137,8 @@ pub async fn refresh_in_background<S>(
 where
     S: HealthSource + ErrorLogSource + Sync,
 {
-    let Some(before) = store.latest()? else { return Ok(None) };
+    // As this version reads it: what an update of sprawlr words differently is not news.
+    let Some(before) = store.latest()?.map(|s| reread(&s)) else { return Ok(None) };
     let mut result = refresh_health(source, &before, RefreshOptions { error_logs: false }, Some(store), progress).await?;
     let mut notified = None;
     if settings.load()?.notifications {
@@ -143,9 +184,10 @@ fn finish(
     infer(&mut graph);
     let mut snapshot = graph.snapshot();
     if let Some(s) = store {
-        // History never fails a read: what changed is a bonus, the scan is the point.
+        // History never fails a read: what changed is a bonus, the scan is the point. The scan before is read
+        // with the rules of today, so an update of sprawlr is never told as a change of the account.
         match baseline(s, &snapshot, read) {
-            Ok(Some(before)) => snapshot.changes = sprawlr_domain::changes::compare(&before, &snapshot),
+            Ok(Some(before)) => snapshot.changes = sprawlr_domain::changes::compare(&reread(&before), &snapshot),
             Ok(None) => {}
             Err(e) => warnings.push(format!("history: {e:#}")),
         }
@@ -231,6 +273,21 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn rules_that_changed_since_the_previous_scan_are_not_changes_of_the_account() {
+        let store = Memory::default();
+        let first = scan_account(&Demo, ScanOptions::default(), Some(&store), &silent()).await.unwrap();
+        let mut old_rules = first.snapshot.clone();
+        old_rules.insights.flows.clear();
+        old_rules.insights.insights.clear();
+        old_rules.findings.clear();
+        old_rules.status = None;
+        store.1.lock().unwrap()[0] = old_rules;
+        let second = scan_account(&Demo, ScanOptions::default(), Some(&store), &silent()).await.unwrap();
+        let c = second.snapshot.changes.expect("compared with the first scan");
+        assert!(c.is_empty(), "the same account, read by an older sprawlr: {}", c.headline());
+    }
+
+    #[tokio::test]
     async fn another_account_in_between_does_not_hide_changes() {
         let store = Memory::default();
         let first = scan_account(&Demo, ScanOptions::default(), Some(&store), &silent()).await.unwrap();
@@ -276,10 +333,54 @@ mod tests {
     }
 
     impl ErrorLogSource for Probe {
-        async fn read_errors(&self, _: &mut ArchGraph, _: &Progress) -> anyhow::Result<Warnings> {
+        async fn read_errors(&self, g: &mut ArchGraph, of: Option<&BTreeSet<NodeId>>, _: &Progress) -> anyhow::Result<Warnings> {
             self.errors.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            for n in g.nodes_mut().filter(|n| of.is_none_or(|ids| ids.contains(&n.id)) && n.attrs.get("log_groups").is_some()) {
+                n.attrs["log_errors"] = serde_json::json!({ "hours": 24, "log_groups": [], "total": 3.0, "patterns": [] });
+            }
             Ok(vec![])
         }
+    }
+
+    /// The demo with no error lines read, and the first two components that write logs.
+    async fn without_logs() -> (Snapshot, NodeId, NodeId) {
+        let mut s = scan_account(&Demo, ScanOptions::default(), None, &silent()).await.unwrap().snapshot;
+        for n in &mut s.nodes {
+            if let Some(attrs) = n.attrs.as_object_mut() {
+                attrs.remove("log_errors");
+            }
+        }
+        let writers: Vec<NodeId> = s.nodes.iter().filter(|n| n.attrs.get("log_groups").is_some()).map(|n| n.id.clone()).collect();
+        (s, writers[0].clone(), writers[1].clone())
+    }
+
+    #[tokio::test]
+    async fn one_component_errors_are_read_alone_and_nothing_else_looks_newer() {
+        let (before, asked, other) = without_logs().await;
+        let store = Memory::default();
+        let after = read_component_errors(&Probe::default(), &before, &asked, Some(&store), &silent()).await.unwrap().snapshot;
+        assert_eq!(with_errors_read(&after), BTreeSet::from([asked.clone()]));
+        assert_eq!(after.taken_at, before.taken_at, "only the logs are new");
+        assert_eq!(with_errors_read(&store.latest().unwrap().unwrap()).len(), 1, "kept for next time");
+
+        // Refreshing health then reads that component's again, never everyone's: logs bill per GB.
+        let refreshed = refresh_health(&Probe::default(), &after, RefreshOptions::like(&after), None, &silent()).await.unwrap();
+        assert!(!with_errors_read(&refreshed.snapshot).contains(&other));
+    }
+
+    #[tokio::test]
+    async fn a_stored_scan_is_read_with_the_rules_of_this_version() {
+        let mut old = scan_account(&Demo, ScanOptions::default(), None, &silent()).await.unwrap().snapshot;
+        let right = old.clone();
+        for n in &mut old.nodes {
+            if let Some(app) = &mut n.app {
+                app.value = "misread".into();
+            }
+        }
+        let now = reread(&old);
+        let apps = |s: &Snapshot| s.nodes.iter().map(|n| n.app.as_ref().map(|a| a.value.clone())).collect::<Vec<_>>();
+        assert_eq!(apps(&now), apps(&right));
+        assert_eq!(now.taken_at, old.taken_at);
     }
 
     #[derive(Default)]
